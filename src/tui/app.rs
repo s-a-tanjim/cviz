@@ -396,7 +396,8 @@ impl App {
     }
 
     pub fn current_budget(&self) -> Option<BudgetStats> {
-        self.current_turn().map(|t| compute_budget(&self.session, t))
+        self.current_turn()
+            .map(|t| compute_budget(&self.session, t))
     }
 
     pub fn current_tree_rows(&self) -> Vec<FlatTreeRow> {
@@ -571,7 +572,11 @@ impl App {
             return;
         }
 
-        if let Some(item) = self.discovered_sessions.get(self.picker_selected - 1).cloned() {
+        if let Some(item) = self
+            .discovered_sessions
+            .get(self.picker_selected - 1)
+            .cloned()
+        {
             match parse_file(&item.path, InputFormat::Auto) {
                 Ok(sess) => {
                     let turns = sess.turns.len();
@@ -601,7 +606,8 @@ impl App {
                 OverviewFocus::HeavyHitters => {
                     let len = self.overview_blocks().len();
                     if len > 0 {
-                        self.overview_heavy_selected = (self.overview_heavy_selected + 1).min(len - 1);
+                        self.overview_heavy_selected =
+                            (self.overview_heavy_selected + 1).min(len - 1);
                     }
                 }
                 OverviewFocus::Categories => {
@@ -720,9 +726,11 @@ impl App {
                     }
                 }
                 OverviewFocus::Categories => {
-                    let cat_opt = self
-                        .current_budget()
-                        .and_then(|b| b.categories.get(self.overview_cat_selected).map(|c| c.category));
+                    let cat_opt = self.current_budget().and_then(|b| {
+                        b.categories
+                            .get(self.overview_cat_selected)
+                            .map(|c| c.category)
+                    });
                     if let Some(cat) = cat_opt {
                         self.jump_to_category_in_inspector(cat);
                     }

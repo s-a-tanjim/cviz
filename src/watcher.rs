@@ -25,10 +25,10 @@ pub fn spawn_file_watcher(
 
     let mut watcher = notify::recommended_watcher(move |res: notify::Result<Event>| {
         if let Ok(event) = res {
-            let matches_target = event.paths.iter().any(|p| {
-                p == &canonical
-                    || p.file_name().map(|n| n.to_os_string()) == target_name
-            });
+            let matches_target = event
+                .paths
+                .iter()
+                .any(|p| p == &canonical || p.file_name().map(|n| n.to_os_string()) == target_name);
             if matches_target {
                 let _ = evt_tx.send(());
             }

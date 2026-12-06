@@ -1,4 +1,6 @@
-use crate::model::{BlockCategory, ContextBlock, Session, SourceKind, TokenUsage, Turn, truncate_str};
+use crate::model::{
+    BlockCategory, ContextBlock, Session, SourceKind, TokenUsage, Turn, truncate_str,
+};
 use crate::parsers::openai::parse_responses_item;
 use crate::parsers::{infer_title_from_blocks, parse_rfc3339};
 use crate::tokenizer::{count_tokens, model_context_limit};

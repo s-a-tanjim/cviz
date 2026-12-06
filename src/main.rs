@@ -234,7 +234,15 @@ async fn main() -> Result<()> {
             let initial = rx.borrow().clone();
 
             if launch_tui {
-                tui::run_tui(initial, Some(rx), Some(bound.to_string()), None, false, edits).await?;
+                tui::run_tui(
+                    initial,
+                    Some(rx),
+                    Some(bound.to_string()),
+                    None,
+                    false,
+                    edits,
+                )
+                .await?;
             } else {
                 eprintln!("cviz proxy listening on http://{bound}");
                 eprintln!("Upstream mode : {upstream}");
@@ -258,16 +266,15 @@ async fn main() -> Result<()> {
                 spawn_file_watcher(file.clone(), cli.format, cli.limit, initial.clone())?;
             let label = format!(
                 "WATCH {}",
-                file.file_name()
-                    .and_then(|n| n.to_str())
-                    .unwrap_or("file")
+                file.file_name().and_then(|n| n.to_str()).unwrap_or("file")
             );
             tui::run_tui(initial, Some(rx), Some(label), cli.turn, false, None).await?;
             return Ok(());
         }
 
         Some(Commands::Summary(src)) => {
-            let session = resolve_session(src.input.or(cli.input), cli.demo, cli.format, cli.limit)?;
+            let session =
+                resolve_session(src.input.or(cli.input), cli.demo, cli.format, cli.limit)?;
             let turn = select_turn(&session, cli.turn)?;
             if cli.json {
                 let budget = compute_budget(&session, turn);
@@ -282,7 +289,8 @@ async fn main() -> Result<()> {
             depth,
             min_tokens,
         }) => {
-            let session = resolve_session(src.input.or(cli.input), cli.demo, cli.format, cli.limit)?;
+            let session =
+                resolve_session(src.input.or(cli.input), cli.demo, cli.format, cli.limit)?;
             let turn = select_turn(&session, cli.turn)?;
             if cli.json {
                 let tree = build_token_tree(&session, turn);
@@ -293,7 +301,8 @@ async fn main() -> Result<()> {
         }
 
         Some(Commands::Timeline(src)) => {
-            let session = resolve_session(src.input.or(cli.input), cli.demo, cli.format, cli.limit)?;
+            let session =
+                resolve_session(src.input.or(cli.input), cli.demo, cli.format, cli.limit)?;
             if cli.json {
                 let tl = build_timeline(&session);
                 println!("{}", serde_json::to_string_pretty(&tl)?);
@@ -310,7 +319,8 @@ async fn main() -> Result<()> {
             sort_size,
             preview,
         }) => {
-            let session = resolve_session(src.input.or(cli.input), cli.demo, cli.format, cli.limit)?;
+            let session =
+                resolve_session(src.input.or(cli.input), cli.demo, cli.format, cli.limit)?;
             let turn = select_turn(&session, cli.turn)?;
             if cli.json {
                 println!("{}", serde_json::to_string_pretty(&turn.blocks)?);
@@ -332,7 +342,8 @@ async fn main() -> Result<()> {
         }
 
         Some(Commands::Lint(src)) => {
-            let session = resolve_session(src.input.or(cli.input), cli.demo, cli.format, cli.limit)?;
+            let session =
+                resolve_session(src.input.or(cli.input), cli.demo, cli.format, cli.limit)?;
             let turn = select_turn(&session, cli.turn)?;
             if cli.json {
                 let rep = lint_session(&session, turn);
@@ -343,12 +354,16 @@ async fn main() -> Result<()> {
         }
 
         Some(Commands::Diff { src, from, to }) => {
-            let session = resolve_session(src.input.or(cli.input), cli.demo, cli.format, cli.limit)?;
+            let session =
+                resolve_session(src.input.or(cli.input), cli.demo, cli.format, cli.limit)?;
             let to_turn = select_turn(&session, to.or(cli.turn))?;
             let from_idx = from.unwrap_or_else(|| to_turn.index.saturating_sub(1).max(1));
-            let from_turn = session
-                .turn(from_idx)
-                .with_context(|| format!("turn {from_idx} out of range (1..={})", session.turn_count()))?;
+            let from_turn = session.turn(from_idx).with_context(|| {
+                format!(
+                    "turn {from_idx} out of range (1..={})",
+                    session.turn_count()
+                )
+            })?;
             if cli.json {
                 let d = diff_turns(from_turn, to_turn);
                 println!("{}", serde_json::to_string_pretty(&d)?);
@@ -415,7 +430,9 @@ fn resolve_session(
     } else if !std::io::stdin().is_terminal() {
         read_stdin_session(format)?
     } else {
-        bail!("no input provided. Pass a file path, pipe JSON to stdin, use `--demo`, or run `cviz sessions` / `cviz tui`.");
+        bail!(
+            "no input provided. Pass a file path, pipe JSON to stdin, use `--demo`, or run `cviz sessions` / `cviz tui`."
+        );
     };
 
     if let Some(lim) = limit_override {
@@ -459,7 +476,10 @@ mod tests {
         let t4 = sess.turn(4).unwrap();
         let lint4 = lint_session(&sess, t4);
         let rules: Vec<&str> = lint4.findings.iter().map(|f| f.rule.as_str()).collect();
-        assert!(rules.contains(&"cache-buster"), "expected cache-buster in {rules:?}");
+        assert!(
+            rules.contains(&"cache-buster"),
+            "expected cache-buster in {rules:?}"
+        );
         assert!(
             rules.contains(&"duplicate-file-read"),
             "expected duplicate-file-read in {rules:?}"
@@ -513,9 +533,23 @@ mod tests {
         assert_eq!(sess.source, crate::model::SourceKind::AnthropicApi);
         let t = sess.latest_turn().unwrap();
         assert!(t.blocks.iter().any(|b| b.category == BlockCategory::System));
-        assert!(t.blocks.iter().any(|b| b.category == BlockCategory::ToolDefs && b.source_group.as_deref() == Some("mcp:github")));
-        assert!(t.blocks.iter().any(|b| b.category == BlockCategory::Thinking));
-        assert!(t.blocks.iter().any(|b| b.category == BlockCategory::ToolResult && b.file_path.as_deref() == Some("src/main.rs")));
+        assert!(
+            t.blocks
+                .iter()
+                .any(|b| b.category == BlockCategory::ToolDefs
+                    && b.source_group.as_deref() == Some("mcp:github"))
+        );
+        assert!(
+            t.blocks
+                .iter()
+                .any(|b| b.category == BlockCategory::Thinking)
+        );
+        assert!(
+            t.blocks
+                .iter()
+                .any(|b| b.category == BlockCategory::ToolResult
+                    && b.file_path.as_deref() == Some("src/main.rs"))
+        );
     }
 
     #[test]
@@ -533,7 +567,12 @@ mod tests {
         let sess = parse_bytes(chat.as_bytes(), "chat", None, InputFormat::Auto).unwrap();
         assert_eq!(sess.source, crate::model::SourceKind::OpenAiApi);
         let t = sess.latest_turn().unwrap();
-        assert!(t.blocks.iter().any(|b| b.category == BlockCategory::ToolResult && b.file_path.as_deref() == Some("Cargo.toml")));
+        assert!(
+            t.blocks
+                .iter()
+                .any(|b| b.category == BlockCategory::ToolResult
+                    && b.file_path.as_deref() == Some("Cargo.toml"))
+        );
 
         let responses = r#"{
             "model": "gpt-5",
@@ -610,20 +649,28 @@ mod tests {
 
             for tab in ActiveTab::ALL {
                 app.tab = tab;
-                terminal.draw(|f| crate::tui::ui::draw(f, &mut app)).unwrap();
+                terminal
+                    .draw(|f| crate::tui::ui::draw(f, &mut app))
+                    .unwrap();
             }
             app.show_help = true;
-            terminal.draw(|f| crate::tui::ui::draw(f, &mut app)).unwrap();
+            terminal
+                .draw(|f| crate::tui::ui::draw(f, &mut app))
+                .unwrap();
             app.show_help = false;
             app.show_session_picker = true;
-            terminal.draw(|f| crate::tui::ui::draw(f, &mut app)).unwrap();
+            terminal
+                .draw(|f| crate::tui::ui::draw(f, &mut app))
+                .unwrap();
             app.show_session_picker = false;
         }
     }
 
     #[test]
     fn tui_mouse_clicks_and_scroll_work_across_all_views() {
-        use crate::tui::app::{ActiveTab, App, ClickAction, InspectorFilter, LintDiffFocus, OverviewFocus};
+        use crate::tui::app::{
+            ActiveTab, App, ClickAction, InspectorFilter, LintDiffFocus, OverviewFocus,
+        };
         use crate::tui::handle_mouse;
         use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
         use ratatui::Terminal;
@@ -669,7 +716,9 @@ mod tests {
         let mut terminal = Terminal::new(TestBackend::new(130, 38)).unwrap();
 
         // Draw Overview and verify top-bar tab pills match rendered cells and switch tabs
-        terminal.draw(|f| crate::tui::ui::draw(f, &mut app)).unwrap();
+        terminal
+            .draw(|f| crate::tui::ui::draw(f, &mut app))
+            .unwrap();
         for tab in ActiveTab::ALL {
             let rect = find_btn(&app, ClickAction::SwitchTab(tab));
             let rendered = read_rect_text(&terminal, rect);
@@ -680,7 +729,9 @@ mod tests {
             );
             handle_mouse(&mut app, click(rect.x + 1, rect.y));
             assert_eq!(app.tab, tab);
-            terminal.draw(|f| crate::tui::ui::draw(f, &mut app)).unwrap();
+            terminal
+                .draw(|f| crate::tui::ui::draw(f, &mut app))
+                .unwrap();
         }
 
         // Verify turn ◀ / ▶ buttons in top bar
@@ -694,7 +745,9 @@ mod tests {
 
         // Overview: verify border toggle button aligns with buffer, click Braille graph, click & 2x-click Heavy Hitters
         app.tab = ActiveTab::Overview;
-        terminal.draw(|f| crate::tui::ui::draw(f, &mut app)).unwrap();
+        terminal
+            .draw(|f| crate::tui::ui::draw(f, &mut app))
+            .unwrap();
 
         let waffle_btn = find_btn(&app, ClickAction::OverviewToggleWaffle);
         let rendered_waffle = read_rect_text(&terminal, waffle_btn);
@@ -705,7 +758,9 @@ mod tests {
         assert!(app.overview_show_waffle);
         handle_mouse(&mut app, click(waffle_btn.x + 1, waffle_btn.y));
         assert!(!app.overview_show_waffle);
-        terminal.draw(|f| crate::tui::ui::draw(f, &mut app)).unwrap();
+        terminal
+            .draw(|f| crate::tui::ui::draw(f, &mut app))
+            .unwrap();
 
         // Click right edge of Braille trajectory graph -> scrubs to last turn
         let graph_rect = app.hit_map.graph_area.expect("braille graph hitbox");
@@ -717,7 +772,9 @@ mod tests {
 
         // Return to turn 4 and test Heavy Hitters single-click select + double-click jump to Inspector
         app.set_turn(3);
-        terminal.draw(|f| crate::tui::ui::draw(f, &mut app)).unwrap();
+        terminal
+            .draw(|f| crate::tui::ui::draw(f, &mut app))
+            .unwrap();
         let heavy_rect = app.hit_map.overview_heavy_list.unwrap();
         let expected_blk = app.overview_blocks()[1].index;
         handle_mouse(&mut app, click(heavy_rect.x + 4, heavy_rect.y + 1));
@@ -734,17 +791,24 @@ mod tests {
         // Overview: double-click on Category row filters Inspector by that category
         app.tab = ActiveTab::Overview;
         app.last_click = None;
-        terminal.draw(|f| crate::tui::ui::draw(f, &mut app)).unwrap();
+        terminal
+            .draw(|f| crate::tui::ui::draw(f, &mut app))
+            .unwrap();
         let cat_rect = app.hit_map.overview_cat_list.unwrap();
         let first_cat = app.current_budget().unwrap().categories[0].category;
         handle_mouse(&mut app, click(cat_rect.x + 2, cat_rect.y));
         assert_eq!(app.overview_focus, OverviewFocus::Categories);
         handle_mouse(&mut app, click(cat_rect.x + 2, cat_rect.y));
         assert_eq!(app.tab, ActiveTab::Inspector);
-        assert_eq!(app.inspector_filter, InspectorFilter::from_category(first_cat));
+        assert_eq!(
+            app.inspector_filter,
+            InspectorFilter::from_category(first_cat)
+        );
 
         // Inspector: click Filter, Sort, block row, and scroll preview independently
-        terminal.draw(|f| crate::tui::ui::draw(f, &mut app)).unwrap();
+        terminal
+            .draw(|f| crate::tui::ui::draw(f, &mut app))
+            .unwrap();
         let filter_btn = find_btn(&app, ClickAction::InspectorCycleFilter);
         let rendered_filter = read_rect_text(&terminal, filter_btn);
         assert!(
@@ -761,7 +825,9 @@ mod tests {
         assert_ne!(app.inspector_sort_by_size, was_sort_size);
         app.inspector_sort_by_size = false;
         app.inspector_filter = InspectorFilter::All;
-        terminal.draw(|f| crate::tui::ui::draw(f, &mut app)).unwrap();
+        terminal
+            .draw(|f| crate::tui::ui::draw(f, &mut app))
+            .unwrap();
 
         let insp_list = app.hit_map.inspector_list.unwrap();
         let insp_preview = app.hit_map.inspector_preview.unwrap();
@@ -776,13 +842,18 @@ mod tests {
             click(insp_list.x + 3, insp_list.y + visual_offset as u16),
         );
         assert_eq!(app.inspector_selected, target_block);
-        handle_mouse(&mut app, scroll(insp_preview.x + 2, insp_preview.y + 2, true));
+        handle_mouse(
+            &mut app,
+            scroll(insp_preview.x + 2, insp_preview.y + 2, true),
+        );
         assert_eq!(app.inspector_scroll, 3);
         assert_eq!(app.inspector_selected, target_block); // preview scroll did not move block selection!
 
         // Lint & Diff: click Diff pane focuses Diff and clicks base turn ◀
         app.tab = ActiveTab::LintDiff;
-        terminal.draw(|f| crate::tui::ui::draw(f, &mut app)).unwrap();
+        terminal
+            .draw(|f| crate::tui::ui::draw(f, &mut app))
+            .unwrap();
         assert_eq!(app.lint_diff_focus, LintDiffFocus::Lint);
         let diff_list = app.hit_map.diff_list.unwrap();
         handle_mouse(&mut app, click(diff_list.x + 3, diff_list.y));
@@ -796,7 +867,9 @@ mod tests {
         let help_btn = find_btn(&app, ClickAction::ToggleHelp);
         handle_mouse(&mut app, click(help_btn.x + 1, help_btn.y));
         assert!(app.show_help);
-        terminal.draw(|f| crate::tui::ui::draw(f, &mut app)).unwrap();
+        terminal
+            .draw(|f| crate::tui::ui::draw(f, &mut app))
+            .unwrap();
         handle_mouse(&mut app, click(0, 0));
         assert!(!app.show_help);
 
@@ -804,7 +877,9 @@ mod tests {
         let sess_btn = find_btn(&app, ClickAction::OpenSessions);
         handle_mouse(&mut app, click(sess_btn.x + 2, sess_btn.y));
         assert!(app.show_session_picker);
-        terminal.draw(|f| crate::tui::ui::draw(f, &mut app)).unwrap();
+        terminal
+            .draw(|f| crate::tui::ui::draw(f, &mut app))
+            .unwrap();
         let close_btn = find_btn(&app, ClickAction::CloseModal);
         handle_mouse(&mut app, click(close_btn.x + 1, close_btn.y));
         assert!(!app.show_session_picker);
@@ -818,22 +893,24 @@ mod tests {
         // Spawn mock Anthropic upstream
         let mock_app = Router::new().route(
             "/v1/messages",
-            post(|axum::Json(received): axum::Json<serde_json::Value>| async move {
-                axum::Json(serde_json::json!({
-                    "id": "msg_test",
-                    "received": received,
-                    "type": "message",
-                    "role": "assistant",
-                    "model": "claude-sonnet-4",
-                    "content": [{"type": "text", "text": "Hello from mock upstream"}],
-                    "usage": {
-                        "input_tokens": 120,
-                        "cache_read_input_tokens": 80,
-                        "cache_creation_input_tokens": 0,
-                        "output_tokens": 25
-                    }
-                }))
-            }),
+            post(
+                |axum::Json(received): axum::Json<serde_json::Value>| async move {
+                    axum::Json(serde_json::json!({
+                        "id": "msg_test",
+                        "received": received,
+                        "type": "message",
+                        "role": "assistant",
+                        "model": "claude-sonnet-4",
+                        "content": [{"type": "text", "text": "Hello from mock upstream"}],
+                        "usage": {
+                            "input_tokens": 120,
+                            "cache_read_input_tokens": 80,
+                            "cache_creation_input_tokens": 0,
+                            "output_tokens": 25
+                        }
+                    }))
+                },
+            ),
         );
         let mock_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let mock_addr = mock_listener.local_addr().unwrap();
@@ -862,8 +939,13 @@ mod tests {
                 {"role":"user", "content":[{"type":"tool_result","tool_use_id":"read-1","content":"long output"}]}
             ]
         });
-        let send = || client.post(format!("http://{proxy_addr}/v1/messages"))
-            .header("anthropic-version", "2023-06-01").json(&request).send();
+        let send = || {
+            client
+                .post(format!("http://{proxy_addr}/v1/messages"))
+                .header("anthropic-version", "2023-06-01")
+                .json(&request)
+                .send()
+        };
         let resp = send().await.unwrap();
         assert_eq!(resp.status(), 200);
         let body: serde_json::Value = resp.json().await.unwrap();
@@ -874,7 +956,10 @@ mod tests {
         let _ = rx.changed().await;
         let live_sess = rx.borrow().clone();
         assert_eq!(live_sess.turns.len(), 1);
-        assert_eq!(live_sess.turns[0].usage.as_ref().unwrap().cache_read_tokens, 80);
+        assert_eq!(
+            live_sess.turns[0].usage.as_ref().unwrap().cache_read_tokens,
+            80
+        );
 
         assert_eq!(body["received"], request);
         let mut app = tui::app::App::new(live_sess, Some(proxy_addr.to_string()), None);
@@ -891,7 +976,13 @@ mod tests {
         let replayed = parse_file(&cap_path, InputFormat::Auto).unwrap();
         assert_eq!(replayed.source, crate::model::SourceKind::ProxyCapture);
         assert_eq!(replayed.turns.len(), 2);
-        assert_eq!(replayed.turns[0].blocks.last().unwrap().content, "long output");
-        assert_eq!(replayed.turns[1].blocks.last().unwrap().content, "[output removed]");
+        assert_eq!(
+            replayed.turns[0].blocks.last().unwrap().content,
+            "long output"
+        );
+        assert_eq!(
+            replayed.turns[1].blocks.last().unwrap().content,
+            "[output removed]"
+        );
     }
 }

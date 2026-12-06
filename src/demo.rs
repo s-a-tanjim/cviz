@@ -162,7 +162,11 @@ pub fn build_demo_session() -> Session {
     mcp_github_tools.extend(mcp_pg_tools);
 
     // Base static prefix
-    let mut base_prefix = vec![sys_core.clone(), sys_claude_md.clone(), sys_dynamic_t1.clone()];
+    let mut base_prefix = vec![
+        sys_core.clone(),
+        sys_claude_md.clone(),
+        sys_dynamic_t1.clone(),
+    ];
     base_prefix.extend(builtin_tools.clone());
     base_prefix.extend(mcp_github_tools.clone());
 
@@ -542,27 +546,60 @@ pub fn build_demo_session() -> Session {
 
     // Assemble Turn 1..7 cumulative context snapshots
     let mut t1_blocks = base_prefix.clone();
-    t1_blocks.extend([u1.clone(), th1.clone(), tc1_gh.clone(), tr1_gh.clone(), tc1_read.clone(), tr1_read.clone()]);
+    t1_blocks.extend([
+        u1.clone(),
+        th1.clone(),
+        tc1_gh.clone(),
+        tr1_gh.clone(),
+        tc1_read.clone(),
+        tr1_read.clone(),
+    ]);
 
     let mut t2_blocks = t1_blocks.clone();
-    t2_blocks.extend([th2.clone(), tc2_lock.clone(), tr2_lock.clone(), tc2_store.clone(), tr2_store.clone()]);
+    t2_blocks.extend([
+        th2.clone(),
+        tc2_lock.clone(),
+        tr2_lock.clone(),
+        tc2_store.clone(),
+        tr2_store.clone(),
+    ]);
 
     let mut t3_blocks = t2_blocks.clone();
-    t3_blocks.extend([th3.clone(), tc3_edit.clone(), tr3_edit.clone(), tc3_bash.clone(), tr3_bash.clone()]);
+    t3_blocks.extend([
+        th3.clone(),
+        tc3_edit.clone(),
+        tr3_edit.clone(),
+        tc3_bash.clone(),
+        tr3_bash.clone(),
+    ]);
 
     // Turn 4 mutates index 2 (sys_dynamic) -> breaks prefix cache right after CLAUDE.md!
     let mut t4_blocks = t3_blocks.clone();
     t4_blocks[2] = sys_dynamic_t4.clone();
-    t4_blocks.extend([u4.clone(), th4.clone(), tc4_lock_dup.clone(), tr4_lock_dup.clone()]);
+    t4_blocks.extend([
+        u4.clone(),
+        th4.clone(),
+        tc4_lock_dup.clone(),
+        tr4_lock_dup.clone(),
+    ]);
 
     let mut t5_blocks = t4_blocks.clone();
     t5_blocks.extend([tc5_bash_err.clone(), tr5_bash_err.clone(), a5.clone()]);
 
     // Turn 6 compacts history cleanly
-    let mut t6_blocks = vec![sys_core.clone(), sys_claude_md.clone(), sys_dynamic_t4.clone()];
+    let mut t6_blocks = vec![
+        sys_core.clone(),
+        sys_claude_md.clone(),
+        sys_dynamic_t4.clone(),
+    ];
     t6_blocks.extend(builtin_tools.clone());
     t6_blocks.extend(mcp_github_tools.clone());
-    t6_blocks.extend([compacted_summary.clone(), th6.clone(), tc6_edit.clone(), tr6_edit.clone()]);
+    t6_blocks.extend([
+        compacted_summary.clone(),
+        th6.clone(),
+        tc6_edit.clone(),
+        tr6_edit.clone(),
+    ]);
 
     let mut t7_blocks = t6_blocks.clone();
     t7_blocks.extend([tc7_bash.clone(), tr7_bash.clone(), a7.clone()]);

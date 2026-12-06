@@ -47,7 +47,10 @@ pub fn parse_claude_code_jsonl(trimmed: &str, fallback_name: &str) -> Result<Ses
             .and_then(parse_rfc3339);
 
         // Skip non-context bookkeeping events
-        if matches!(rec_type, "progress" | "file-history-snapshot" | "queue-operation") {
+        if matches!(
+            rec_type,
+            "progress" | "file-history-snapshot" | "queue-operation"
+        ) {
             continue;
         }
 
@@ -83,10 +86,14 @@ pub fn parse_claude_code_jsonl(trimmed: &str, fallback_name: &str) -> Result<Ses
                 model = m.to_string();
             }
 
-            let role = msg
-                .get("role")
-                .and_then(|r| r.as_str())
-                .unwrap_or(if rec_type == "assistant" { "assistant" } else { "user" });
+            let role =
+                msg.get("role")
+                    .and_then(|r| r.as_str())
+                    .unwrap_or(if rec_type == "assistant" {
+                        "assistant"
+                    } else {
+                        "user"
+                    });
 
             let effective_role = if is_meta && role == "user" {
                 "system"
@@ -95,7 +102,13 @@ pub fn parse_claude_code_jsonl(trimmed: &str, fallback_name: &str) -> Result<Ses
             };
 
             let mut msg_blocks = Vec::new();
-            extract_anthropic_message_blocks(msg, effective_role, &model, &mut tool_lookup, &mut msg_blocks);
+            extract_anthropic_message_blocks(
+                msg,
+                effective_role,
+                &model,
+                &mut tool_lookup,
+                &mut msg_blocks,
+            );
 
             if rec_type == "assistant" || role == "assistant" {
                 let usage = parse_anthropic_usage(msg.get("usage"));

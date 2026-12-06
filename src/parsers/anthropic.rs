@@ -1,4 +1,6 @@
-use crate::model::{BlockCategory, ContextBlock, Session, SourceKind, TokenUsage, Turn, truncate_str};
+use crate::model::{
+    BlockCategory, ContextBlock, Session, SourceKind, TokenUsage, Turn, truncate_str,
+};
 use crate::parsers::{
     classify_tool_group, extract_command_preview, extract_file_path, infer_title_from_blocks,
     value_to_text,
@@ -194,11 +196,11 @@ pub(crate) fn extract_anthropic_message_blocks(
                         out.push(b);
                     }
                     "tool_use" | "server_tool_use" => {
-                        let name = part
-                            .get("name")
-                            .and_then(|n| n.as_str())
-                            .unwrap_or("tool");
-                        let id = part.get("id").and_then(|x| x.as_str()).map(ToString::to_string);
+                        let name = part.get("name").and_then(|n| n.as_str()).unwrap_or("tool");
+                        let id = part
+                            .get("id")
+                            .and_then(|x| x.as_str())
+                            .map(ToString::to_string);
                         let input = part.get("input").unwrap_or(&Value::Null);
                         let file_path = extract_file_path(input);
                         let cmd_preview = extract_command_preview(input);

@@ -188,11 +188,16 @@ fn detect_format(trimmed: &str, path: Option<&Path>) -> InputFormat {
             return InputFormat::ProxyCapture;
         }
         if let Some(t) = v.get("type").and_then(|x| x.as_str()) {
-            if matches!(t, "session_meta" | "response_item" | "turn_context" | "event_msg") {
+            if matches!(
+                t,
+                "session_meta" | "response_item" | "turn_context" | "event_msg"
+            ) {
                 return InputFormat::Codex;
             }
             if matches!(t, "user" | "assistant" | "summary" | "progress")
-                && (v.get("message").is_some() || v.get("sessionId").is_some() || v.get("uuid").is_some())
+                && (v.get("message").is_some()
+                    || v.get("sessionId").is_some()
+                    || v.get("uuid").is_some())
             {
                 return InputFormat::ClaudeCode;
             }

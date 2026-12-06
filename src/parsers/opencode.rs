@@ -301,9 +301,8 @@ fn extract_generic_record(v: &Value, model: &str, out: &mut Vec<ContextBlock>) {
                     call_b.file_path = file_path.clone();
                     out.push(call_b);
 
-                    if let Some(output) = part
-                        .pointer("/state/output")
-                        .or_else(|| part.get("result"))
+                    if let Some(output) =
+                        part.pointer("/state/output").or_else(|| part.get("result"))
                     {
                         let res_text = value_to_text(output);
                         let mut res_b = ContextBlock::new(
@@ -336,7 +335,11 @@ fn extract_generic_record(v: &Value, model: &str, out: &mut Vec<ContextBlock>) {
         return;
     }
 
-    if let Some(content) = v.get("content").or_else(|| v.get("text")).or_else(|| v.get("prompt")) {
+    if let Some(content) = v
+        .get("content")
+        .or_else(|| v.get("text"))
+        .or_else(|| v.get("prompt"))
+    {
         let text = value_to_text(content);
         if !text.trim().is_empty() {
             let cat = match role {

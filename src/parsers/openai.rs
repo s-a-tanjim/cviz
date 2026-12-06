@@ -1,4 +1,6 @@
-use crate::model::{BlockCategory, ContextBlock, Session, SourceKind, TokenUsage, Turn, truncate_str};
+use crate::model::{
+    BlockCategory, ContextBlock, Session, SourceKind, TokenUsage, Turn, truncate_str,
+};
 use crate::parsers::{
     classify_tool_group, extract_command_preview, extract_file_path, infer_title_from_blocks,
     value_to_text,
@@ -228,7 +230,10 @@ fn parse_chat_message(
     // Assistant `tool_calls`
     if let Some(calls) = msg.get("tool_calls").and_then(|c| c.as_array()) {
         for call in calls {
-            let id = call.get("id").and_then(|x| x.as_str()).map(ToString::to_string);
+            let id = call
+                .get("id")
+                .and_then(|x| x.as_str())
+                .map(ToString::to_string);
             let name = call
                 .pointer("/function/name")
                 .or_else(|| call.get("name"))
@@ -241,7 +246,10 @@ fn parse_chat_message(
             let file_path = extract_file_path(args_val);
             let cmd = extract_command_preview(args_val);
             if let Some(ref cid) = id {
-                tool_lookup.insert(cid.clone(), (name.to_string(), file_path.clone(), cmd.clone()));
+                tool_lookup.insert(
+                    cid.clone(),
+                    (name.to_string(), file_path.clone(), cmd.clone()),
+                );
             }
             let detail = file_path
                 .as_deref()
@@ -272,7 +280,10 @@ pub(crate) fn parse_responses_item(
     tool_lookup: &mut HashMap<String, (String, Option<String>, Option<String>)>,
     out: &mut Vec<ContextBlock>,
 ) {
-    let itype = item.get("type").and_then(|t| t.as_str()).unwrap_or("message");
+    let itype = item
+        .get("type")
+        .and_then(|t| t.as_str())
+        .unwrap_or("message");
     match itype {
         "message" => {
             let role = item.get("role").and_then(|r| r.as_str()).unwrap_or("user");
@@ -323,7 +334,10 @@ pub(crate) fn parse_responses_item(
             let file_path = extract_file_path(args);
             let cmd = extract_command_preview(args);
             if let Some(ref cid) = call_id {
-                tool_lookup.insert(cid.clone(), (name.to_string(), file_path.clone(), cmd.clone()));
+                tool_lookup.insert(
+                    cid.clone(),
+                    (name.to_string(), file_path.clone(), cmd.clone()),
+                );
             }
             let detail = file_path
                 .as_deref()

@@ -13,10 +13,10 @@ pub const BG_ACTIVE_PILL: Color = Color::Rgb(44, 78, 122);
 const BG_GRAPH_CURSOR: Color = Color::Rgb(30, 38, 56);
 
 // Signature btop domain-tinted rounded borders
-pub const BOX_BUDGET: Color = Color::Rgb(168, 94, 106);     // btop CPU rose/terracotta
+pub const BOX_BUDGET: Color = Color::Rgb(168, 94, 106); // btop CPU rose/terracotta
 pub const BOX_CATEGORIES: Color = Color::Rgb(84, 148, 108); // btop MEM sage emerald
-pub const BOX_HEALTH: Color = Color::Rgb(178, 126, 76);     // btop warm ochre/amber
-pub const BOX_BLOCKS: Color = Color::Rgb(80, 150, 170);     // btop PROC cyan/teal
+pub const BOX_HEALTH: Color = Color::Rgb(178, 126, 76); // btop warm ochre/amber
+pub const BOX_BLOCKS: Color = Color::Rgb(80, 150, 170); // btop PROC cyan/teal
 pub const BORDER_DIM: Color = Color::Rgb(62, 70, 88);
 pub const BORDER_FOCUS: Color = Color::Rgb(112, 204, 255);
 
@@ -118,9 +118,7 @@ pub fn btop_block<'a>(
     if let Some(k) = key {
         title_spans.push(Span::styled(
             k,
-            Style::default()
-                .fg(ACCENT_KEY)
-                .add_modifier(Modifier::BOLD),
+            Style::default().fg(ACCENT_KEY).add_modifier(Modifier::BOLD),
         ));
     }
     title_spans.push(Span::styled(
@@ -225,11 +223,7 @@ pub fn border_btn_spans(
 }
 
 /// btop-style horizontal smooth-gradient meter (`■■■■■■■···`) for `ratio` in `0.0..=1.0`.
-pub fn gradient_meter_spans(
-    ratio: f64,
-    width: usize,
-    kind: GradientKind,
-) -> Vec<Span<'static>> {
+pub fn gradient_meter_spans(ratio: f64, width: usize, kind: GradientKind) -> Vec<Span<'static>> {
     if width == 0 {
         return Vec::new();
     }
@@ -244,7 +238,10 @@ pub fn gradient_meter_spans(
             } else {
                 r
             };
-            spans.push(Span::styled("■", Style::default().fg(sample_gradient(kind, t))));
+            spans.push(Span::styled(
+                "■",
+                Style::default().fg(sample_gradient(kind, t)),
+            ));
         } else {
             spans.push(Span::styled("·", Style::default().fg(TEXT_MUTED)));
         }

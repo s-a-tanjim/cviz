@@ -14,9 +14,7 @@ use ratatui::Frame;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{
-    Block, BorderType, Borders, Clear, List, ListItem, Paragraph, Wrap,
-};
+use ratatui::widgets::{Block, BorderType, Borders, Clear, List, ListItem, Paragraph, Wrap};
 use unicode_width::UnicodeWidthStr;
 
 /// Compute total terminal cell width of a slice of `Span`s.
@@ -68,8 +66,12 @@ impl RightBorderBuilder {
         }
 
         // Ratatui right-aligns title inside `x+1 .. x+width-1`, so title starts at `x + width - 1 - total_w`.
-        let inner_right = block_area.x.saturating_add(block_area.width.saturating_sub(1));
-        let start_x = inner_right.saturating_sub(total_w).max(block_area.x.saturating_add(1));
+        let inner_right = block_area
+            .x
+            .saturating_add(block_area.width.saturating_sub(1));
+        let start_x = inner_right
+            .saturating_sub(total_w)
+            .max(block_area.x.saturating_add(1));
 
         let mut cursor_x = start_x;
         let mut all_spans = Vec::new();
@@ -102,7 +104,12 @@ struct BorderControl<'a> {
 }
 
 impl<'a> BorderControl<'a> {
-    fn btn(key: Option<&'a str>, label: impl Into<String>, active: bool, action: ClickAction) -> Self {
+    fn btn(
+        key: Option<&'a str>,
+        label: impl Into<String>,
+        active: bool,
+        action: ClickAction,
+    ) -> Self {
         Self {
             key,
             label: label.into(),
@@ -143,7 +150,9 @@ fn build_right_border_controls(
     controls: Vec<BorderControl<'_>>,
 ) -> Line<'static> {
     let total_w: u16 = 1 + controls.iter().map(|c| c.width()).sum::<u16>();
-    let inner_right = block_area.x.saturating_add(block_area.width.saturating_sub(1));
+    let inner_right = block_area
+        .x
+        .saturating_add(block_area.width.saturating_sub(1));
     let mut cursor_x = inner_right
         .saturating_sub(total_w)
         .max(block_area.x.saturating_add(1));
@@ -248,7 +257,11 @@ fn draw_top_bar(f: &mut Frame, app: &mut App, area: Rect) {
 
     if let Some(ref live) = app.live_label {
         let state_txt = if app.auto_follow { "LIVE" } else { "PAUSE" };
-        let col = if app.auto_follow { ACCENT_GREEN } else { ACCENT_AMBER };
+        let col = if app.auto_follow {
+            ACCENT_GREEN
+        } else {
+            ACCENT_AMBER
+        };
         let label = format!("● {} {state_txt}", truncate_str(live, 14));
         right_items.push(TopBtn {
             key: None,
@@ -273,11 +286,7 @@ fn draw_top_bar(f: &mut Frame, app: &mut App, area: Rect) {
             action: Some(ClickAction::PrevTurn),
             custom_spans: None,
         });
-        let turn_lbl = format!(
-            "T{}/{}",
-            app.active_turn_idx + 1,
-            app.session.turn_count()
-        );
+        let turn_lbl = format!("T{}/{}", app.active_turn_idx + 1, app.session.turn_count());
         right_items.push(TopBtn {
             key: None,
             label: turn_lbl.clone(),
@@ -371,7 +380,13 @@ fn draw_top_bar(f: &mut Frame, app: &mut App, area: Rect) {
     if center_avail >= 16 {
         let src = format!("[{}]", app.session.source.short_label());
         let model = truncate_str(&app.session.model, 22);
-        let overhead = src.len() + 4 + if center_avail > 42 { model.len() + 3 } else { 0 };
+        let overhead = src.len()
+            + 4
+            + if center_avail > 42 {
+                model.len() + 3
+            } else {
+                0
+            };
         let title_budget = center_avail.saturating_sub(overhead).clamp(4, 34);
         let title = truncate_str(&app.session.title, title_budget);
 
@@ -388,8 +403,14 @@ fn draw_top_bar(f: &mut Frame, app: &mut App, area: Rect) {
             Span::styled(title, Style::default().fg(TEXT_MAIN).bg(BG_BAR)),
         ];
         if center_avail > 42 {
-            center_spans.push(Span::styled(" · ", Style::default().fg(TEXT_MUTED).bg(BG_BAR)));
-            center_spans.push(Span::styled(model, Style::default().fg(TEXT_DIM).bg(BG_BAR)));
+            center_spans.push(Span::styled(
+                " · ",
+                Style::default().fg(TEXT_MUTED).bg(BG_BAR),
+            ));
+            center_spans.push(Span::styled(
+                model,
+                Style::default().fg(TEXT_DIM).bg(BG_BAR),
+            ));
         }
         let used = spans_width(&center_spans) as usize;
         let pad = center_avail.saturating_sub(used);
@@ -516,7 +537,9 @@ fn draw_overview_top_context_box(
                 Span::styled(" ✦ ", Style::default().fg(ACCENT_CYAN)),
                 Span::styled(
                     format!("{:.0}% cached ", budget.cache_hit_pct),
-                    Style::default().fg(ACCENT_CYAN).add_modifier(Modifier::BOLD),
+                    Style::default()
+                        .fg(ACCENT_CYAN)
+                        .add_modifier(Modifier::BOLD),
                 ),
             ]),
             BorderControl::sep(),
@@ -535,7 +558,9 @@ fn draw_overview_top_context_box(
         return;
     }
 
-    let meter_w = (inner.width * 38 / 100).clamp(32, 46).min(inner.width.saturating_sub(14));
+    let meter_w = (inner.width * 38 / 100)
+        .clamp(32, 46)
+        .min(inner.width.saturating_sub(14));
     let cols = Layout::default()
         .direction(Direction::Horizontal)
         .constraints([
@@ -564,19 +589,27 @@ fn draw_overview_top_context_box(
     } else {
         0.0
     };
-    let free_ratio = (budget.free_tokens as f64 / budget.limit_tokens.max(1) as f64).clamp(0.0, 1.0);
+    let free_ratio =
+        (budget.free_tokens as f64 / budget.limit_tokens.max(1) as f64).clamp(0.0, 1.0);
 
     let mut meter_lines: Vec<Line<'static>> = Vec::with_capacity(8);
 
     // Row 1: Window meter
     let mut l1 = vec![
-        Span::styled(" Window ", Style::default().fg(TEXT_MAIN).add_modifier(Modifier::BOLD)),
+        Span::styled(
+            " Window ",
+            Style::default().fg(TEXT_MAIN).add_modifier(Modifier::BOLD),
+        ),
         Span::styled(
             format!("{:>5.1}% ", budget.used_pct),
             Style::default().fg(pct_col).add_modifier(Modifier::BOLD),
         ),
     ];
-    l1.extend(gradient_meter_spans(used_ratio, bar_w, GradientKind::Thermal));
+    l1.extend(gradient_meter_spans(
+        used_ratio,
+        bar_w,
+        GradientKind::Thermal,
+    ));
     l1.push(Span::styled(
         format!(" {:>6}", format_tokens(budget.used_tokens)),
         Style::default().fg(TEXT_TITLE),
@@ -588,10 +621,16 @@ fn draw_overview_top_context_box(
         Span::styled(" Cached ", Style::default().fg(ACCENT_CYAN)),
         Span::styled(
             format!("{:>5.1}% ", budget.cache_hit_pct),
-            Style::default().fg(ACCENT_CYAN).add_modifier(Modifier::BOLD),
+            Style::default()
+                .fg(ACCENT_CYAN)
+                .add_modifier(Modifier::BOLD),
         ),
     ];
-    l2.extend(gradient_meter_spans(cache_ratio, bar_w, GradientKind::Cache));
+    l2.extend(gradient_meter_spans(
+        cache_ratio,
+        bar_w,
+        GradientKind::Cache,
+    ));
     l2.push(Span::styled(
         format!(" {:>6}", format_tokens(budget.cache_hit_tokens)),
         Style::default().fg(TEXT_MAIN),
@@ -606,7 +645,11 @@ fn draw_overview_top_context_box(
             Style::default().fg(ACCENT_AMBER),
         ),
     ];
-    l3.extend(gradient_meter_spans(uncached_ratio, bar_w, GradientKind::Warning));
+    l3.extend(gradient_meter_spans(
+        uncached_ratio,
+        bar_w,
+        GradientKind::Warning,
+    ));
     l3.push(Span::styled(
         format!(" {:>6}", format_tokens(budget.uncached_tokens)),
         Style::default().fg(TEXT_MAIN),
@@ -655,7 +698,10 @@ fn draw_overview_top_context_box(
             Style::default().fg(delta_col).add_modifier(Modifier::BOLD),
         ),
         Span::styled(
-            format!("{} blk · {:.2} ch/t", budget.block_count, budget.chars_per_token),
+            format!(
+                "{} blk · {:.2} ch/t",
+                budget.block_count, budget.chars_per_token
+            ),
             Style::default().fg(TEXT_DIM),
         ),
     ]));
@@ -666,14 +712,19 @@ fn draw_overview_top_context_box(
             Span::styled(" Event  ", Style::default().fg(TEXT_DIM)),
             Span::styled(
                 format!("✂ compacted (-{})", format_tokens(comp.tokens_freed)),
-                Style::default().fg(ACCENT_GREEN).add_modifier(Modifier::BOLD),
+                Style::default()
+                    .fg(ACCENT_GREEN)
+                    .add_modifier(Modifier::BOLD),
             ),
         ]));
     } else if let Some(row) = timeline.get(app.active_turn_idx)
         && let Some(ref buster) = row.cache_buster
     {
         meter_lines.push(Line::from(vec![
-            Span::styled(" Alert  ", Style::default().fg(ACCENT_RED).add_modifier(Modifier::BOLD)),
+            Span::styled(
+                " Alert  ",
+                Style::default().fg(ACCENT_RED).add_modifier(Modifier::BOLD),
+            ),
             Span::styled(
                 truncate_str(buster, m_area.width.saturating_sub(9) as usize),
                 Style::default().fg(ACCENT_RED),
@@ -731,11 +782,20 @@ fn draw_dual_braille_panel(
         (up, dn, hl, lbl)
     } else {
         // Single-turn snapshot: render per-block token profile + cache coverage!
-        let max_b = turn.blocks.iter().map(|b| b.tokens).max().unwrap_or(1).max(1) as f64;
+        let max_b = turn
+            .blocks
+            .iter()
+            .map(|b| b.tokens)
+            .max()
+            .unwrap_or(1)
+            .max(1) as f64;
         let up: Vec<f64> = if turn.blocks.is_empty() {
             vec![0.0]
         } else {
-            turn.blocks.iter().map(|b| b.tokens as f64 / max_b).collect()
+            turn.blocks
+                .iter()
+                .map(|b| b.tokens as f64 / max_b)
+                .collect()
         };
         let dn: Vec<f64> = if turn.blocks.is_empty() {
             vec![0.0]
@@ -798,7 +858,11 @@ fn draw_overview_categories_box(
         vec![
             BorderControl::btn(
                 Some("w"),
-                if app.overview_show_waffle { ":waffle●" } else { ":waffle○" },
+                if app.overview_show_waffle {
+                    ":waffle●"
+                } else {
+                    ":waffle○"
+                },
                 app.overview_show_waffle,
                 ClickAction::OverviewToggleWaffle,
             ),
@@ -833,7 +897,9 @@ fn draw_overview_categories_box(
             let mut spans = vec![Span::raw(" ")];
             for c in 0..cols {
                 match cells[r * cols + c] {
-                    Some(cat) => spans.push(Span::styled("■ ", Style::default().fg(cat_color(cat)))),
+                    Some(cat) => {
+                        spans.push(Span::styled("■ ", Style::default().fg(cat_color(cat))))
+                    }
                     None => spans.push(Span::styled("· ", Style::default().fg(TEXT_MUTED))),
                 }
             }
@@ -874,9 +940,16 @@ fn draw_overview_categories_box(
                     format!("{:>6} ", format_tokens(c.tokens)),
                     Style::default().fg(TEXT_TITLE).add_modifier(Modifier::BOLD),
                 ),
-                Span::styled(format!("{:>4.1}% ", c.pct_of_limit), Style::default().fg(TEXT_DIM)),
+                Span::styled(
+                    format!("{:>4.1}% ", c.pct_of_limit),
+                    Style::default().fg(TEXT_DIM),
+                ),
             ];
-            spans.extend(solid_meter_spans(c.pct_of_used / 100.0, bar_w, cat_color(c.category)));
+            spans.extend(solid_meter_spans(
+                c.pct_of_used / 100.0,
+                bar_w,
+                cat_color(c.category),
+            ));
             spans.push(Span::styled(
                 format!(" {:>2}b", c.block_count),
                 Style::default().fg(TEXT_MUTED),
@@ -888,7 +961,10 @@ fn draw_overview_categories_box(
     // Free space summary row (non-selectable visual footer inside list)
     items.push(ListItem::new(Line::from(vec![
         Span::styled(" · ", Style::default().fg(TEXT_MUTED)),
-        Span::styled(format!("{:<11} ", "Free Space"), Style::default().fg(TEXT_DIM)),
+        Span::styled(
+            format!("{:<11} ", "Free Space"),
+            Style::default().fg(TEXT_DIM),
+        ),
         Span::styled(
             format!("{:>6} ", format_tokens(budget.free_tokens)),
             Style::default().fg(ACCENT_GREEN),
@@ -903,8 +979,9 @@ fn draw_overview_categories_box(
     ])));
 
     if !budget.categories.is_empty() && focused {
-        app.overview_cat_state
-            .select(Some(app.overview_cat_selected.min(budget.categories.len() - 1)));
+        app.overview_cat_state.select(Some(
+            app.overview_cat_selected.min(budget.categories.len() - 1),
+        ));
     } else {
         app.overview_cat_state.select(None);
     }
@@ -998,12 +1075,7 @@ fn draw_overview_health_box(
     f.render_stateful_widget(list, inner, &mut app.overview_health_state);
 }
 
-fn draw_overview_blocks_box(
-    f: &mut Frame,
-    app: &mut App,
-    area: Rect,
-    turn: &crate::model::Turn,
-) {
+fn draw_overview_blocks_box(f: &mut Frame, app: &mut App, area: Rect, turn: &crate::model::Turn) {
     let focused = app.overview_focus == OverviewFocus::HeavyHitters;
     let sort_lbl = if app.overview_heavy_sort_size {
         ":size↓"
@@ -1042,14 +1114,12 @@ fn draw_overview_blocks_box(
         .split(inner);
 
     // btop `proc`-style column header
-    let header = Line::from(vec![
-        Span::styled(
-            "  #   Tokens  Share   C  Cat         Block / Tool",
-            Style::default()
-                .fg(ACCENT_CYAN)
-                .add_modifier(Modifier::BOLD),
-        ),
-    ]);
+    let header = Line::from(vec![Span::styled(
+        "  #   Tokens  Share   C  Cat         Block / Tool",
+        Style::default()
+            .fg(ACCENT_CYAN)
+            .add_modifier(Modifier::BOLD),
+    )]);
     f.render_widget(Paragraph::new(header), rows[0]);
 
     app.hit_map.overview_heavy_list = Some(rows[1]);
@@ -1064,7 +1134,10 @@ fn draw_overview_blocks_box(
             let pct = (b.tokens as f64 / total) * 100.0;
             let pct_col = sample_gradient(GradientKind::Thermal, (pct / 35.0).clamp(0.0, 1.0));
             ListItem::new(Line::from(vec![
-                Span::styled(format!(" #{:<3}", b.index + 1), Style::default().fg(TEXT_MUTED)),
+                Span::styled(
+                    format!(" #{:<3}", b.index + 1),
+                    Style::default().fg(TEXT_MUTED),
+                ),
                 Span::styled(
                     format!("{:>7} ", format_tokens(b.tokens)),
                     Style::default().fg(TEXT_TITLE).add_modifier(Modifier::BOLD),
@@ -1187,7 +1260,10 @@ fn draw_tree(f: &mut Frame, app: &mut App, area: Rect) {
                 } else {
                     TEXT_DIM
                 };
-                spans.push(Span::styled(format!("  [{b}]"), Style::default().fg(badge_col)));
+                spans.push(Span::styled(
+                    format!("  [{b}]"),
+                    Style::default().fg(badge_col),
+                ));
             }
 
             ListItem::new(Line::from(spans))
@@ -1250,14 +1326,23 @@ fn draw_tree(f: &mut Frame, app: &mut App, area: Rect) {
                 lines.push(Line::from(vec![
                     Span::styled(" Block  : ", Style::default().fg(TEXT_DIM)),
                     Span::styled(
-                        format!("#{} · {} · Turn {}", blk.index + 1, blk.role, blk.turn_added),
+                        format!(
+                            "#{} · {} · Turn {}",
+                            blk.index + 1,
+                            blk.role,
+                            blk.turn_added
+                        ),
                         Style::default().fg(TEXT_MAIN),
                     ),
                 ]));
                 lines.push(Line::from(vec![
                     Span::styled(" Cache  : ", Style::default().fg(TEXT_DIM)),
                     Span::styled(
-                        if blk.cached { "✦ Cached Prefix" } else { "Uncached" },
+                        if blk.cached {
+                            "✦ Cached Prefix"
+                        } else {
+                            "Uncached"
+                        },
                         Style::default().fg(if blk.cached { ACCENT_CYAN } else { TEXT_DIM }),
                     ),
                 ]));
@@ -1268,7 +1353,10 @@ fn draw_tree(f: &mut Frame, app: &mut App, area: Rect) {
                 )));
                 for line in blk.content.lines().take(12) {
                     lines.push(Line::from(Span::styled(
-                        format!(" {}", truncate_str(line, s_inner.width.saturating_sub(2) as usize)),
+                        format!(
+                            " {}",
+                            truncate_str(line, s_inner.width.saturating_sub(2) as usize)
+                        ),
                         Style::default().fg(TEXT_DIM),
                     )));
                 }
@@ -1312,14 +1400,7 @@ fn draw_timeline(f: &mut Frame, app: &mut App, area: Rect) {
     let g_inner = graph_block.inner(vsplit[0]);
     f.render_widget(graph_block, vsplit[0]);
     if let Some(ref turn) = turn_opt {
-        draw_dual_braille_panel(
-            f,
-            app,
-            g_inner,
-            &rows,
-            turn,
-            app.session.context_limit,
-        );
+        draw_dual_braille_panel(f, app, g_inner, &rows, turn, app.session.context_limit);
     }
 
     // Middle: Turn-by-Turn Stacked Waterfall list
@@ -1501,7 +1582,10 @@ fn draw_timeline(f: &mut Frame, app: &mut App, area: Rect) {
         vec![Line::from(" Select a turn above.")]
     };
 
-    f.render_widget(Paragraph::new(detail_lines).wrap(Wrap { trim: false }), i_inner);
+    f.render_widget(
+        Paragraph::new(detail_lines).wrap(Wrap { trim: false }),
+        i_inner,
+    );
 }
 
 /// Tab 4: btop-styled Split-Pane Stream Inspector with Border-Embedded Controls.
@@ -1579,9 +1663,7 @@ fn draw_inspector(f: &mut Frame, app: &mut App, area: Rect) {
 
     let mut list_items = Vec::with_capacity(blocks.len() + 1);
     let mut selected_visual_row = 0usize;
-    let selected_idx = app
-        .inspector_selected
-        .min(blocks.len().saturating_sub(1));
+    let selected_idx = app.inspector_selected.min(blocks.len().saturating_sub(1));
 
     let mut boundary_inserted = false;
     let mut boundary_visual_row = None;
@@ -1607,7 +1689,10 @@ fn draw_inspector(f: &mut Frame, app: &mut App, area: Rect) {
         }
 
         let mut spans = vec![
-            Span::styled(format!(" #{:<3}", b.index + 1), Style::default().fg(TEXT_MUTED)),
+            Span::styled(
+                format!(" #{:<3}", b.index + 1),
+                Style::default().fg(TEXT_MUTED),
+            ),
             Span::styled(
                 if b.cached { "✦" } else { "·" },
                 Style::default().fg(if b.cached { ACCENT_CYAN } else { TEXT_MUTED }),
@@ -1670,10 +1755,17 @@ fn draw_inspector(f: &mut Frame, app: &mut App, area: Rect) {
                 Span::styled(" Role   ", Style::default().fg(TEXT_DIM)),
                 Span::styled(format!("{:<10}", blk.role), Style::default().fg(TEXT_MAIN)),
                 Span::styled(" Added ", Style::default().fg(TEXT_DIM)),
-                Span::styled(format!("T{:<4}", blk.turn_added), Style::default().fg(ACCENT_AMBER)),
+                Span::styled(
+                    format!("T{:<4}", blk.turn_added),
+                    Style::default().fg(ACCENT_AMBER),
+                ),
                 Span::styled(" Cache ", Style::default().fg(TEXT_DIM)),
                 Span::styled(
-                    if blk.cached { "✦ Cached Prefix" } else { "Uncached" },
+                    if blk.cached {
+                        "✦ Cached Prefix"
+                    } else {
+                        "Uncached"
+                    },
                     Style::default().fg(if blk.cached { ACCENT_CYAN } else { TEXT_DIM }),
                 ),
             ]),
@@ -1714,7 +1806,11 @@ fn draw_inspector(f: &mut Frame, app: &mut App, area: Rect) {
                 BorderControl::btn(Some("e"), " edit", false, ClickAction::InspectorEdit),
                 BorderControl::btn(Some("x"), " remove", false, ClickAction::InspectorRemove),
                 BorderControl::text(vec![Span::styled(
-                    format!(" L{}/{} ", usize::from(app.inspector_scroll) + 1, line_count),
+                    format!(
+                        " L{}/{} ",
+                        usize::from(app.inspector_scroll) + 1,
+                        line_count
+                    ),
                     Style::default().fg(TEXT_DIM),
                 )]),
                 BorderControl::sep(),
@@ -1777,8 +1873,8 @@ fn draw_lint_diff(f: &mut Frame, app: &mut App, area: Rect) {
         )])
         .right_aligned();
 
-        let block = btop_block(Some("⁵"), "context linter", BOX_HEALTH, focused)
-            .title_top(lint_right);
+        let block =
+            btop_block(Some("⁵"), "context linter", BOX_HEALTH, focused).title_top(lint_right);
         let inner = block.inner(vsplit[0]);
         f.render_widget(block, vsplit[0]);
         app.hit_map.lint_list = Some(inner);
@@ -1865,8 +1961,7 @@ fn draw_lint_diff(f: &mut Frame, app: &mut App, area: Rect) {
             ],
         );
 
-        let block =
-            btop_block(None, "turn diff", BOX_BLOCKS, focused).title_top(diff_right);
+        let block = btop_block(None, "turn diff", BOX_BLOCKS, focused).title_top(diff_right);
         let inner = block.inner(vsplit[1]);
         f.render_widget(block, vsplit[1]);
         app.hit_map.diff_list = Some(inner);
@@ -1944,11 +2039,20 @@ fn draw_footer(f: &mut Frame, app: &App, area: Rect) {
     f.render_widget(Block::default().style(Style::default().bg(BG_BAR)), area);
 
     let mut spans = vec![
-        Span::styled(" 1-5", Style::default().fg(ACCENT_KEY).add_modifier(Modifier::BOLD)),
+        Span::styled(
+            " 1-5",
+            Style::default().fg(ACCENT_KEY).add_modifier(Modifier::BOLD),
+        ),
         Span::styled(":views  ", Style::default().fg(TEXT_DIM)),
-        Span::styled("[/]", Style::default().fg(ACCENT_KEY).add_modifier(Modifier::BOLD)),
+        Span::styled(
+            "[/]",
+            Style::default().fg(ACCENT_KEY).add_modifier(Modifier::BOLD),
+        ),
         Span::styled(":turn  ", Style::default().fg(TEXT_DIM)),
-        Span::styled("j/k", Style::default().fg(ACCENT_KEY).add_modifier(Modifier::BOLD)),
+        Span::styled(
+            "j/k",
+            Style::default().fg(ACCENT_KEY).add_modifier(Modifier::BOLD),
+        ),
         Span::styled(":nav  ", Style::default().fg(TEXT_DIM)),
         Span::styled("click", Style::default().fg(ACCENT_CYAN)),
         Span::styled(":select  ", Style::default().fg(TEXT_DIM)),
@@ -1969,7 +2073,10 @@ fn draw_footer(f: &mut Frame, app: &App, area: Rect) {
     }
 
     if app.edited_turns.contains(&app.active_turn_idx) {
-        spans.insert(0, Span::styled(" Edited in memory │ ", Style::default().fg(ACCENT_AMBER)));
+        spans.insert(
+            0,
+            Span::styled(" Edited in memory │ ", Style::default().fg(ACCENT_AMBER)),
+        );
     }
     f.render_widget(Paragraph::new(Line::from(spans)), area);
 }
@@ -1998,7 +2105,10 @@ fn draw_session_picker(f: &mut Frame, app: &mut App, area: Rect) {
         .title_top(
             Line::from(vec![
                 Span::raw(" "),
-                Span::styled("s", Style::default().fg(ACCENT_KEY).add_modifier(Modifier::BOLD)),
+                Span::styled(
+                    "s",
+                    Style::default().fg(ACCENT_KEY).add_modifier(Modifier::BOLD),
+                ),
                 Span::styled(
                     format!(" {title} "),
                     Style::default().fg(TEXT_TITLE).add_modifier(Modifier::BOLD),
@@ -2042,7 +2152,10 @@ fn draw_session_picker(f: &mut Frame, app: &mut App, area: Rect) {
                 format!("{:>8}  ", format_bytes(s.size_bytes)),
                 Style::default().fg(TEXT_DIM),
             ),
-            Span::styled(truncate_str(&s.title, title_w), Style::default().fg(TEXT_MAIN)),
+            Span::styled(
+                truncate_str(&s.title, title_w),
+                Style::default().fg(TEXT_MAIN),
+            ),
         ])));
     }
 
@@ -2064,7 +2177,12 @@ fn draw_help_modal(f: &mut Frame, app: &mut App, area: Rect) {
     let right_title = build_right_border_controls(
         app,
         popup,
-        vec![BorderControl::btn(None, "✕", false, ClickAction::CloseModal)],
+        vec![BorderControl::btn(
+            None,
+            "✕",
+            false,
+            ClickAction::CloseModal,
+        )],
     );
 
     let block = btop_block(Some("?"), "shortcuts & mouse controls", BORDER_FOCUS, true)
@@ -2075,27 +2193,45 @@ fn draw_help_modal(f: &mut Frame, app: &mut App, area: Rect) {
     let lines = vec![
         Line::from(Span::styled(
             " Mouse Controls (btop-style)",
-            Style::default().fg(ACCENT_CYAN).add_modifier(Modifier::BOLD),
+            Style::default()
+                .fg(ACCENT_CYAN)
+                .add_modifier(Modifier::BOLD),
         )),
-        Line::from("  Click top bar pills     Switch views, step turns ◀/▶, open sessions/help/quit"),
+        Line::from(
+            "  Click top bar pills     Switch views, step turns ◀/▶, open sessions/help/quit",
+        ),
         Line::from("  Click Braille graph     Scrub directly to any turn along the trajectory"),
-        Line::from("  Click / 2×Click rows    Select panel/row; 2×click opens block or toggles tree"),
-        Line::from("  Click border [buttons]  Toggle waffle, sort, filters, search, expand/collapse"),
+        Line::from(
+            "  Click / 2×Click rows    Select panel/row; 2×click opens block or toggles tree",
+        ),
+        Line::from(
+            "  Click border [buttons]  Toggle waffle, sort, filters, search, expand/collapse",
+        ),
         Line::from("  Scroll wheel            Scrolls whichever pane the cursor hovers over"),
         Line::from(""),
         Line::from(Span::styled(
             " Keyboard Navigation",
-            Style::default().fg(ACCENT_CYAN).add_modifier(Modifier::BOLD),
+            Style::default()
+                .fg(ACCENT_CYAN)
+                .add_modifier(Modifier::BOLD),
         )),
-        Line::from("  1..5 / Tab / Shift+Tab  Switch views (Overview, Tree, Timeline, Inspector, Lint/Diff)"),
+        Line::from(
+            "  1..5 / Tab / Shift+Tab  Switch views (Overview, Tree, Timeline, Inspector, Lint/Diff)",
+        ),
         Line::from("  [ / ]                   Previous / Next Turn"),
         Line::from("  j / k / ↑ / ↓           Move selection down / up"),
-        Line::from("  p / w / o               Overview: cycle focused box / toggle waffle / toggle sort"),
-        Line::from("  Enter / l / h           Expand/collapse tree node or jump to block in Inspector"),
+        Line::from(
+            "  p / w / o               Overview: cycle focused box / toggle waffle / toggle sort",
+        ),
+        Line::from(
+            "  Enter / l / h           Expand/collapse tree node or jump to block in Inspector",
+        ),
         Line::from(""),
         Line::from(Span::styled(
             " Inspector, Diff & Live Mode",
-            Style::default().fg(ACCENT_CYAN).add_modifier(Modifier::BOLD),
+            Style::default()
+                .fg(ACCENT_CYAN)
+                .add_modifier(Modifier::BOLD),
         )),
         Line::from("  /  f  o  J/K            Search, cycle filter, toggle sort, scroll preview"),
         Line::from("  e / x                   Edit or remove selected Inspector block"),

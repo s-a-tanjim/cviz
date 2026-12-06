@@ -217,7 +217,9 @@ pub fn estimate_turn_cost_usd(
     output: usize,
 ) -> f64 {
     let p = model_pricing(model);
-    let uncached = total_input.saturating_sub(cache_read).saturating_sub(cache_write);
+    let uncached = total_input
+        .saturating_sub(cache_read)
+        .saturating_sub(cache_write);
     (uncached as f64 * p.input_per_m
         + cache_read as f64 * p.cache_read_per_m
         + cache_write as f64 * p.cache_write_per_m

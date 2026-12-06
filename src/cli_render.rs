@@ -177,7 +177,10 @@ pub fn render_summary(session: &Session, turn: &Turn, opts: RenderOpts) -> Strin
     }
 
     // Top 6 Heavy Hitters
-    out.push_str(&format!("\n{}\n", paint_bold("Top Heavy Hitters", opts.color)));
+    out.push_str(&format!(
+        "\n{}\n",
+        paint_bold("Top Heavy Hitters", opts.color)
+    ));
     let mut sorted_blocks = turn.blocks.clone();
     sorted_blocks.sort_by_key(|a| std::cmp::Reverse(a.tokens));
     let total = turn.total_tokens.max(1);
@@ -187,7 +190,10 @@ pub fn render_summary(session: &Session, turn: &Turn, opts: RenderOpts) -> Strin
         let mini_bar = format!(
             "{}{}",
             paint_cat(&"█".repeat(mini_w.clamp(1, 16)), b.category, opts.color),
-            paint_dim(&"░".repeat(16usize.saturating_sub(mini_w.clamp(1, 16))), opts.color)
+            paint_dim(
+                &"░".repeat(16usize.saturating_sub(mini_w.clamp(1, 16))),
+                opts.color
+            )
         );
         let cache_tag = if b.cached {
             paint_rgb("⚡", (95, 215, 215), opts.color)
@@ -201,7 +207,11 @@ pub fn render_summary(session: &Session, turn: &Turn, opts: RenderOpts) -> Strin
             pct,
             mini_bar,
             cache_tag,
-            paint_cat(&format!("{:<14}", format!("[{}]", b.category.label())), b.category, opts.color),
+            paint_cat(
+                &format!("{:<14}", format!("[{}]", b.category.label())),
+                b.category,
+                opts.color
+            ),
             truncate_str(&b.label, opts.width.saturating_sub(56).max(20)),
         ));
     }
@@ -383,7 +393,11 @@ pub fn render_timeline(session: &Session, opts: RenderOpts) -> String {
             let w = ((toks as f64 / max_tok as f64) * bar_width as f64).round() as usize;
             let w = w.min(bar_width.saturating_sub(used_cols));
             if w > 0 {
-                bar.push_str(&paint_cat(&cat.glyph().to_string().repeat(w), cat, opts.color));
+                bar.push_str(&paint_cat(
+                    &cat.glyph().to_string().repeat(w),
+                    cat,
+                    opts.color,
+                ));
                 used_cols += w;
             }
         }
@@ -392,11 +406,22 @@ pub fn render_timeline(session: &Session, opts: RenderOpts) -> String {
         }
 
         let delta_col = if row.delta_tokens < 0 {
-            paint_rgb(&format!("{:>7}", format_delta(row.delta_tokens)), (95, 215, 135), opts.color)
+            paint_rgb(
+                &format!("{:>7}", format_delta(row.delta_tokens)),
+                (95, 215, 135),
+                opts.color,
+            )
         } else if row.delta_tokens > 20_000 {
-            paint_rgb(&format!("{:>7}", format_delta(row.delta_tokens)), (255, 110, 110), opts.color)
+            paint_rgb(
+                &format!("{:>7}", format_delta(row.delta_tokens)),
+                (255, 110, 110),
+                opts.color,
+            )
         } else {
-            paint_dim(&format!("{:>7}", format_delta(row.delta_tokens)), opts.color)
+            paint_dim(
+                &format!("{:>7}", format_delta(row.delta_tokens)),
+                opts.color,
+            )
         };
 
         let cache_str = if row.turn_index == 1 {
@@ -409,7 +434,11 @@ pub fn render_timeline(session: &Session, opts: RenderOpts) -> String {
             } else {
                 (255, 100, 100)
             };
-            paint_rgb(&format!("⚡ {:>3.0}% hit", row.cache_hit_pct), col, opts.color)
+            paint_rgb(
+                &format!("⚡ {:>3.0}% hit", row.cache_hit_pct),
+                col,
+                opts.color,
+            )
         };
 
         let mut note = String::new();
@@ -432,7 +461,10 @@ pub fn render_timeline(session: &Session, opts: RenderOpts) -> String {
         out.push_str(&format!(
             "Turn {:>2} |{bar}| {} {}  {}{}\n",
             row.turn_index,
-            paint_bold(&format!("{:>7}", format_tokens(row.total_tokens)), opts.color),
+            paint_bold(
+                &format!("{:>7}", format_tokens(row.total_tokens)),
+                opts.color
+            ),
             delta_col,
             cache_str,
             note,
@@ -487,7 +519,11 @@ pub fn render_inspect(
                 session.turn_count(),
                 blocks.len(),
                 turn.blocks.len(),
-                if sort_by_size { "largest" } else { "chronological" }
+                if sort_by_size {
+                    "largest"
+                } else {
+                    "chronological"
+                }
             ),
             opts.color
         )
@@ -519,7 +555,10 @@ pub fn render_inspect(
         let bar = format!(
             "{}{}",
             paint_cat(&"█".repeat(bar_len.max(1)), b.category, opts.color),
-            paint_dim(&" ".repeat(12usize.saturating_sub(bar_len.max(1))), opts.color)
+            paint_dim(
+                &" ".repeat(12usize.saturating_sub(bar_len.max(1))),
+                opts.color
+            )
         );
         let cache_icon = if b.cached {
             paint_rgb("⚡", (95, 215, 215), opts.color)
@@ -538,7 +577,11 @@ pub fn render_inspect(
             cache_icon,
             paint_bold(&format!("{:>7}", format_tokens(b.tokens)), opts.color),
             bar,
-            paint_cat(&format!("{:<14}", format!("[{}]", b.category.label())), b.category, opts.color),
+            paint_cat(
+                &format!("{:<14}", format!("[{}]", b.category.label())),
+                b.category,
+                opts.color
+            ),
             truncate_str(&b.label, opts.width.saturating_sub(48).max(24)),
             err_tag,
         ));
@@ -576,7 +619,11 @@ pub fn render_lint(session: &Session, turn: &Turn, opts: RenderOpts) -> String {
     if report.findings.is_empty() {
         out.push_str(&format!(
             "{}\n",
-            paint_rgb("✓ No context bloat or cache issues detected.", (95, 215, 135), opts.color)
+            paint_rgb(
+                "✓ No context bloat or cache issues detected.",
+                (95, 215, 135),
+                opts.color
+            )
         ));
         return out;
     }
@@ -652,7 +699,10 @@ pub fn render_diff(from: &Turn, to: &Turn, opts: RenderOpts) -> String {
     ));
 
     if diff.entries.is_empty() {
-        out.push_str(&format!("{}\n", paint_dim("No differences between selected turns.", opts.color)));
+        out.push_str(&format!(
+            "{}\n",
+            paint_dim("No differences between selected turns.", opts.color)
+        ));
         return out;
     }
 
@@ -693,7 +743,11 @@ pub fn render_diff(from: &Turn, to: &Turn, opts: RenderOpts) -> String {
             "  {} {}  {} {}{}\n",
             paint_rgb(sym, rgb, opts.color),
             paint_rgb(&format!("{:>11}", tok_label), rgb, opts.color),
-            paint_cat(&format!("{:<14}", format!("[{}]", e.category.label())), e.category, opts.color),
+            paint_cat(
+                &format!("{:<14}", format!("[{}]", e.category.label())),
+                e.category,
+                opts.color
+            ),
             truncate_str(&e.label, opts.width.saturating_sub(42).max(24)),
             buster_tag
         ));

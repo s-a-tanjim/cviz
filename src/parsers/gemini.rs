@@ -1,4 +1,6 @@
-use crate::model::{BlockCategory, ContextBlock, Session, SourceKind, TokenUsage, Turn, truncate_str};
+use crate::model::{
+    BlockCategory, ContextBlock, Session, SourceKind, TokenUsage, Turn, truncate_str,
+};
 use crate::parsers::{
     InputFormat, classify_tool_group, extract_command_preview, extract_file_path,
     infer_title_from_blocks, parse_rfc3339, value_to_text,
@@ -15,7 +17,10 @@ pub fn parse_gemini_api_json(root: &Value, fallback_name: &str) -> Result<Sessio
     let model = req
         .get("model")
         .and_then(|v| v.as_str())
-        .or_else(|| resp.and_then(|r| r.get("modelVersion")).and_then(|v| v.as_str()))
+        .or_else(|| {
+            resp.and_then(|r| r.get("modelVersion"))
+                .and_then(|v| v.as_str())
+        })
         .unwrap_or("gemini-2.5-pro")
         .to_string();
 
@@ -73,7 +78,8 @@ pub fn parse_gemini_api_json(root: &Value, fallback_name: &str) -> Result<Sessio
                         .get("name")
                         .and_then(|n| n.as_str())
                         .unwrap_or("function");
-                    let body = serde_json::to_string_pretty(decl).unwrap_or_else(|_| decl.to_string());
+                    let body =
+                        serde_json::to_string_pretty(decl).unwrap_or_else(|_| decl.to_string());
                     let mut b = ContextBlock::new(
                         BlockCategory::ToolDefs,
                         "schema",
@@ -368,7 +374,11 @@ fn parse_gemini_jsonl(trimmed: &str, fallback_name: &str, source: SourceKind) ->
         // Handle Gemini `parts`
         if let Some(parts) = v.get("parts").and_then(|p| p.as_array()) {
             extract_gemini_parts(parts, role, &model, &mut running_blocks);
-        } else if let Some(content) = v.get("content").or_else(|| v.get("text")).or_else(|| v.get("message")) {
+        } else if let Some(content) = v
+            .get("content")
+            .or_else(|| v.get("text"))
+            .or_else(|| v.get("message"))
+        {
             let text = value_to_text(content);
             if !text.trim().is_empty() {
                 let rlow = role.to_lowercase();
@@ -376,11 +386,17 @@ fn parse_gemini_jsonl(trimmed: &str, fallback_name: &str, source: SourceKind) ->
                     BlockCategory::System
                 } else if rlow.contains("thought") || rlow.contains("reason") {
                     BlockCategory::Thinking
-                } else if rlow.contains("tool_result") || rlow.contains("function_response") || rlow == "tool" {
+                } else if rlow.contains("tool_result")
+                    || rlow.contains("function_response")
+                    || rlow == "tool"
+                {
                     BlockCategory::ToolResult
                 } else if rlow.contains("tool_call") || rlow.contains("function_call") {
                     BlockCategory::ToolCall
-                } else if rlow.contains("model") || rlow.contains("assistant") || rlow.contains("gemini") {
+                } else if rlow.contains("model")
+                    || rlow.contains("assistant")
+                    || rlow.contains("gemini")
+                {
                     BlockCategory::Assistant
                 } else {
                     BlockCategory::User
@@ -457,8 +473,14 @@ fn extract_gemini_parts(parts: &[Value], role: &str, model: &str, out: &mut Vec<
             continue;
         }
 
-        if let Some(fc) = part.get("functionCall").or_else(|| part.get("function_call")) {
-            let name = fc.get("name").and_then(|n| n.as_str()).unwrap_or("function");
+        if let Some(fc) = part
+            .get("functionCall")
+            .or_else(|| part.get("function_call"))
+        {
+            let name = fc
+                .get("name")
+                .and_then(|n| n.as_str())
+                .unwrap_or("function");
             let args = fc.get("args").unwrap_or(&Value::Null);
             let file_path = extract_file_path(args);
             let cmd = extract_command_preview(args);
@@ -486,7 +508,10 @@ fn extract_gemini_parts(parts: &[Value], role: &str, model: &str, out: &mut Vec<
             .get("functionResponse")
             .or_else(|| part.get("function_response"))
         {
-            let name = fr.get("name").and_then(|n| n.as_str()).unwrap_or("function");
+            let name = fr
+                .get("name")
+                .and_then(|n| n.as_str())
+                .unwrap_or("function");
             let resp = fr.get("response").unwrap_or(&Value::Null);
             let body = value_to_text(resp);
             let mut b = ContextBlock::new(

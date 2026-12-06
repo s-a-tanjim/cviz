@@ -1,6 +1,4 @@
-use crate::model::{
-    BlockCategory, CompactionEvent, ContextBlock, Session, Turn, format_tokens,
-};
+use crate::model::{BlockCategory, CompactionEvent, ContextBlock, Session, Turn, format_tokens};
 use crate::tokenizer::estimate_turn_cost_usd;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -49,7 +47,11 @@ pub fn finalize_session(session: &mut Session) {
         }
 
         // Reconcile with explicit API cache_read_tokens if present
-        let api_cache_read = turn.usage.as_ref().map(|u| u.cache_read_tokens).unwrap_or(0);
+        let api_cache_read = turn
+            .usage
+            .as_ref()
+            .map(|u| u.cache_read_tokens)
+            .unwrap_or(0);
         if api_cache_read > 0 {
             let effective = api_cache_read.min(turn.total_tokens);
             turn.cache_prefix_tokens = effective;
@@ -88,9 +90,7 @@ pub fn finalize_session(session: &mut Session) {
                 0.0
             };
 
-            if (dropped >= 5_000 && drop_ratio >= 0.25)
-                || (has_compaction_block && dropped > 0)
-            {
+            if (dropped >= 5_000 && drop_ratio >= 0.25) || (has_compaction_block && dropped > 0) {
                 turn.compaction = Some(CompactionEvent {
                     tokens_before: prev_total,
                     tokens_after: turn.total_tokens,
@@ -145,10 +145,7 @@ pub struct BudgetStats {
 }
 
 pub fn compute_budget(session: &Session, turn: &Turn) -> BudgetStats {
-    let model = turn
-        .model
-        .clone()
-        .unwrap_or_else(|| session.model.clone());
+    let model = turn.model.clone().unwrap_or_else(|| session.model.clone());
     let limit = session.context_limit.max(1);
     let used = turn.total_tokens;
     let free = limit.saturating_sub(used);
@@ -191,7 +188,11 @@ pub fn compute_budget(session: &Session, turn: &Turn) -> BudgetStats {
     } else {
         0.0
     };
-    let cache_write = turn.usage.as_ref().map(|u| u.cache_write_tokens).unwrap_or(0);
+    let cache_write = turn
+        .usage
+        .as_ref()
+        .map(|u| u.cache_write_tokens)
+        .unwrap_or(0);
     let output_tokens = turn.usage.as_ref().map(|u| u.output_tokens).unwrap_or(0);
     let est_cost = estimate_turn_cost_usd(&model, used, cache_hit, cache_write, output_tokens);
 
@@ -525,7 +526,15 @@ pub fn flatten_tree(
     });
 
     if is_exp && max_depth > 0 {
-        flatten_children(&root.children, 1, expanded, min_tokens, max_depth, &[], &mut rows);
+        flatten_children(
+            &root.children,
+            1,
+            expanded,
+            min_tokens,
+            max_depth,
+            &[],
+            &mut rows,
+        );
     }
     rows
 }
@@ -769,7 +778,8 @@ pub fn diff_turns(from: &Turn, to: &Turn) -> TurnDiff {
     if lcp < from.blocks.len() && lcp < to.blocks.len() {
         let fb = &from.blocks[lcp];
         let tb = &to.blocks[lcp];
-        if fb.category == tb.category && (fb.label == tb.label || fb.source_group == tb.source_group)
+        if fb.category == tb.category
+            && (fb.label == tb.label || fb.source_group == tb.source_group)
         {
             mutated_blocks += 1;
             let remaining_invalidated: usize = from.blocks[lcp..].iter().map(|b| b.tokens).sum();
@@ -847,13 +857,11 @@ pub fn diff_turns(from: &Turn, to: &Turn) -> TurnDiff {
             DiffKind::Removed => 2,
             DiffKind::Unchanged => 3,
         };
-        rank(a.kind)
-            .cmp(&rank(b.kind))
-            .then_with(|| {
-                b.tokens_after
-                    .max(b.tokens_before)
-                    .cmp(&a.tokens_after.max(a.tokens_before))
-            })
+        rank(a.kind).cmp(&rank(b.kind)).then_with(|| {
+            b.tokens_after
+                .max(b.tokens_before)
+                .cmp(&a.tokens_after.max(a.tokens_before))
+        })
     });
 
     TurnDiff {
@@ -942,8 +950,9 @@ pub fn lint_session(session: &Session, turn: &Turn) -> LintReport {
                 format_tokens(limit.saturating_sub(turn.total_tokens))
             ),
             wasted_tokens: 0,
-            recommendation: "Consider compacting old tool outputs before running another large command."
-                .to_string(),
+            recommendation:
+                "Consider compacting old tool outputs before running another large command."
+                    .to_string(),
             block_index: None,
         });
     }
@@ -990,8 +999,9 @@ pub fn lint_session(session: &Session, turn: &Turn) -> LintReport {
                     format_tokens(wasted)
                 ),
                 wasted_tokens: wasted,
-                recommendation: "Deduplicate earlier read_file outputs or read targeted line ranges."
-                    .to_string(),
+                recommendation:
+                    "Deduplicate earlier read_file outputs or read targeted line ranges."
+                        .to_string(),
                 block_index: list.last().map(|b| b.index),
             });
         }
@@ -1010,8 +1020,9 @@ pub fn lint_session(session: &Session, turn: &Turn) -> LintReport {
                     format_tokens(wasted)
                 ),
                 wasted_tokens: wasted,
-                recommendation: "Collapse or reference repeated context blocks instead of resending."
-                    .to_string(),
+                recommendation:
+                    "Collapse or reference repeated context blocks instead of resending."
+                        .to_string(),
                 block_index: list.last().map(|b| b.index),
             });
         }
@@ -1161,10 +1172,7 @@ pub fn lint_session(session: &Session, turn: &Turn) -> LintReport {
     let mut err_by_tool: HashMap<String, Vec<&ContextBlock>> = HashMap::new();
     for b in &turn.blocks {
         if b.is_error {
-            let name = b
-                .tool_name
-                .clone()
-                .unwrap_or_else(|| b.label.clone());
+            let name = b.tool_name.clone().unwrap_or_else(|| b.label.clone());
             err_by_tool.entry(name).or_default().push(b);
         }
     }
@@ -1174,15 +1182,19 @@ pub fn lint_session(session: &Session, turn: &Turn) -> LintReport {
             findings.push(LintFinding {
                 rule: "error-retry-loop".to_string(),
                 severity: Severity::Warning,
-                title: format!("Repeated failed tool calls: `{tool}` ({} errors)", errs.len()),
+                title: format!(
+                    "Repeated failed tool calls: `{tool}` ({} errors)",
+                    errs.len()
+                ),
                 detail: format!(
                     "{} failed `{tool}` results still occupy {} tokens in context.",
                     errs.len(),
                     format_tokens(sum)
                 ),
                 wasted_tokens: sum,
-                recommendation: "Drop superseded error tracebacks once the underlying failure is resolved."
-                    .to_string(),
+                recommendation:
+                    "Drop superseded error tracebacks once the underlying failure is resolved."
+                        .to_string(),
                 block_index: errs.last().map(|b| b.index),
             });
         }
@@ -1209,8 +1221,10 @@ fn collect_called_tools(session: &Session) -> HashSet<String> {
     let mut called = HashSet::new();
     for turn in &session.turns {
         for b in &turn.blocks {
-            if matches!(b.category, BlockCategory::ToolCall | BlockCategory::ToolResult)
-                && let Some(ref tn) = b.tool_name
+            if matches!(
+                b.category,
+                BlockCategory::ToolCall | BlockCategory::ToolResult
+            ) && let Some(ref tn) = b.tool_name
             {
                 called.insert(tn.clone());
             }
