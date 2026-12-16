@@ -12,7 +12,7 @@ sha256() { if command -v sha256sum >/dev/null; then sha256sum "$@"; else shasum 
 case "$(uname -s)" in MINGW* | MSYS* | CYGWIN*) py=python ;; *) py=python3 ;; esac
 case "$target" in
   *-windows-*) exe=.exe ext=zip ;;
-  *) exe= ext=tar.gz ;;
+  *) exe='' ext=tar.gz ;;
 esac
 
 version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1 | tr -d '\r')"
