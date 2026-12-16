@@ -1,17 +1,14 @@
-Add cviz, a CLI and TUI for LLM context windows
+Add Windows installer and Windows release build
 
-- Add Rust project scaffold with Cargo manifest, lockfile and README
-- Add unified context model and token counting via tiktoken
-- Add parsers for Claude Code, Codex, Gemini, OpenCode and raw
-  Anthropic/OpenAI/Gemini API payloads, with session discovery
-- Add analysis: token breakdown, cost, cache boundaries and lint
-  checks (duplicates, unused tools, oversized output, retry loops)
-- Add turn-to-turn diff of context contents
-- Add static CLI renderers for summary, tree, timeline, inspect,
-  lint and diff, with JSON output
-- Add interactive Ratatui TUI with five tabs, search, filters and
-  theming
-- Add block editing in the TUI and proxy-side edit application
-- Add transparent streaming HTTP proxy that records JSONL captures
-- Add file watcher for live session updates
-- Add built-in demo session for trying every view
+- Add install.ps1 to install, update or uninstall cviz on Windows
+  with SHA-256 checksum verification and user PATH handling
+- Replace a running cviz.exe by moving it aside before installing
+- Point install.sh users on Git Bash/MSYS to install.ps1
+- Package Windows builds as a zip in package-release.sh
+- Add test-install.ps1 to test upgrades, repeat runs and PATH
+  cleanup with Windows PowerShell 5.1
+- Build, test and package x86_64-pc-windows-msvc in CI, syntax-check
+  the PowerShell scripts, and publish the zip and install.ps1
+- Document Windows install and installer options in README
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>

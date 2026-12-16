@@ -57,6 +57,14 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: shellcheck install.sh scripts/*.sh
+      - name: Parse PowerShell scripts
+        shell: pwsh
+        run: |
+          foreach ($file in 'install.ps1', 'scripts/test-install.ps1') {
+            $errors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $file), [ref]$null, [ref]$errors) | Out-Null
+            if ($errors) { $errors | ForEach-Object { Write-Error "${file}: $_" }; exit 1 }
+          }
 
   build:
     name: Build, test and package (${{ matrix.target }})
@@ -75,6 +83,8 @@ jobs:
             target: aarch64-apple-darwin
           - runner: macos-15-intel
             target: x86_64-apple-darwin
+          - runner: windows-2025
+            target: x86_64-pc-windows-msvc
     env:
       TARGET: ${{ matrix.target }}
     steps:
@@ -97,13 +107,19 @@ jobs:
       - name: Package and smoke-test the archive
         run: bash scripts/package-release.sh "$TARGET"
       - name: Upgrade an older install with install.sh and check a repeat run
+        if: runner.os != 'Windows'
         run: bash scripts/test-install.sh "$TARGET"
+      - name: Upgrade an older install with install.ps1 and check PATH handling
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: ./scripts/test-install.ps1 -Target $env:TARGET
       - name: Upload package
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: package-${{ matrix.target }}
           path: |
             dist/*.tar.gz
+            dist/*.zip
             dist/*.sha256
           if-no-files-found: error
           retention-days: 14
@@ -134,20 +150,20 @@ jobs:
           merge-multiple: true
       - name: Verify packages and publish release
         run: |
-          cp install.sh dist/
+          cp install.sh install.ps1 dist/
           cd dist
           packages=()
-          for target in x86_64-unknown-linux-musl aarch64-unknown-linux-musl \
-                        aarch64-apple-darwin x86_64-apple-darwin; do
-            package="cviz-$target.tar.gz"
+          for package in cviz-x86_64-unknown-linux-musl.tar.gz cviz-aarch64-unknown-linux-musl.tar.gz \
+                         cviz-aarch64-apple-darwin.tar.gz cviz-x86_64-apple-darwin.tar.gz \
+                         cviz-x86_64-pc-windows-msvc.zip; do
             sha256sum --check "$package.sha256"
             packages+=("$package" "$package.sha256")
           done
-          sha256sum cviz-*.tar.gz > SHA256SUMS
+          sha256sum cviz-*.tar.gz cviz-*.zip > SHA256SUMS
           flags=()
           if [[ "${VERSION%%+*}" == *-* ]]; then
             flags+=(--prerelease --latest=false)
           fi
-          gh release create "$RELEASE_TAG" "${packages[@]}" SHA256SUMS install.sh \
+          gh release create "$RELEASE_TAG" "${packages[@]}" SHA256SUMS install.sh install.ps1 \
             --verify-tag --title "cviz $RELEASE_TAG" --generate-notes \
             "${flags[@]}"

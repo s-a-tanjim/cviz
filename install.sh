@@ -1,5 +1,5 @@
 #!/bin/sh
-# cviz installer / updater
+# cviz installer / updater for Linux and macOS (Windows: install.ps1)
 #
 #   curl -fsSL https://raw.githubusercontent.com/s-a-tanjim/cviz/main/install.sh | sh
 #
@@ -60,6 +60,8 @@ detect_target() {
                 arch="arm64"
             fi
             ;;
+        MINGW* | MSYS* | CYGWIN*)
+            err "on Windows, run this in PowerShell instead: irm https://raw.githubusercontent.com/${REPO}/main/install.ps1 | iex" ;;
         *) err "unsupported OS: $os (build from source: cargo install --git https://github.com/${REPO})" ;;
     esac
     case "$arch" in

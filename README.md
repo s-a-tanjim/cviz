@@ -17,31 +17,41 @@ A Rust CLI and interactive Ratatui TUI for visualizing, inspecting, linting, dif
 
 ## Install
 
+**Linux and macOS:**
+
 ```bash
 curl -fsSL https://raw.githubusercontent.com/s-a-tanjim/cviz/main/install.sh | sh
 ```
 
-This one command both installs and updates:
+**Windows** (PowerShell):
 
-- **Not installed:** downloads the latest release to `~/.local/bin` and tells you if that directory isn't on your `PATH`.
-- **Already installed:** updates the existing `cviz` on your `PATH` in place, wherever it lives. If it's already the latest version, nothing is downloaded.
+```powershell
+irm https://raw.githubusercontent.com/s-a-tanjim/cviz/main/install.ps1 | iex
+```
 
-Downloads are checked against their SHA-256 checksum. `sudo` is used only when the install directory isn't writable. Prebuilt binaries are available for Linux (x86_64 and aarch64, static musl builds) and macOS (Intel and Apple Silicon).
+Run the same command again to update. Each script both installs and updates:
 
-Options go after `sh -s --`:
+- **Not installed:** downloads the latest release to `~/.local/bin` (Windows: `%LOCALAPPDATA%\Programs\cviz`). On Linux and macOS it tells you if that directory isn't on your `PATH`; on Windows it adds it to your user `PATH`.
+- **Already installed:** updates the existing `cviz` on your `PATH` in place, wherever it lives. If it's already the latest version, nothing is downloaded. On Windows a running `cviz.exe` is replaced too.
 
-| Option | Effect |
-| --- | --- |
-| `--version <tag>` | Install a specific release, e.g. `v0.1.0` (default: latest) |
-| `--dir <path>` | Install to this directory instead (also `CVIZ_INSTALL_DIR`) |
-| `--force` | Reinstall even if that version is already installed |
-| `--uninstall` | Remove `cviz` |
+Downloads are checked against their SHA-256 checksum. On Linux and macOS `sudo` is used only when the install directory isn't writable; on Windows no administrator rights are needed for the default directory. Prebuilt binaries are available for Linux (x86_64 and aarch64, static musl builds), macOS (Intel and Apple Silicon) and Windows (x64, which also runs on Windows 11 on ARM).
+
+| `install.sh` (after `sh -s --`) | `install.ps1` | Effect |
+| --- | --- | --- |
+| `--version <tag>` | `-Version <tag>` | Install a specific release, e.g. `v0.1.0` (default: latest; also `CVIZ_VERSION`) |
+| `--dir <path>` | `-Dir <path>` | Install to this directory instead (also `CVIZ_INSTALL_DIR`) |
+| `--force` | `-Force` | Reinstall even if that version is already installed |
+| `--uninstall` | `-Uninstall` | Remove `cviz` (on Windows, also its `PATH` entry once the directory is empty) |
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/s-a-tanjim/cviz/main/install.sh | sh -s -- --version v0.1.0
 ```
 
-**From source** (any platform with Rust installed, including Windows):
+```powershell
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/s-a-tanjim/cviz/main/install.ps1))) -Version v0.1.0
+```
+
+**From source** (any platform with Rust installed):
 
 ```bash
 cargo install --git https://github.com/s-a-tanjim/cviz
@@ -137,9 +147,9 @@ bash scripts/package-release.sh x86_64-unknown-linux-gnu   # writes dist/, smoke
 
 One workflow, `.github/workflows/ci.yml`, runs on every push, pull request and `v*` tag:
 
-1. **checks:** `Cargo.toml`/`Cargo.lock`/tag version agreement, `cargo fmt`, `cargo clippy -D warnings`, and `shellcheck` on the scripts.
-2. **build:** on native runners for each release target (Linux x86_64/aarch64 musl, macOS Apple Silicon/Intel): tests, release build, `scripts/package-release.sh` (packages and smoke-tests the archive), and `scripts/test-install.sh` (uses `install.sh` to upgrade an older install from the fresh package, then checks a repeat run is a no-op).
-3. **release:** tags only, and only after every check and build passes. Re-verifies each checksum, writes `SHA256SUMS` and publishes the GitHub release with the archives and `install.sh`. Versions with a suffix such as `0.2.0-rc1` are published as prereleases, which the installer's "latest" skips.
+1. **checks:** `Cargo.toml`/`Cargo.lock`/tag version agreement, `cargo fmt`, `cargo clippy -D warnings`, `shellcheck` on the shell scripts, and a syntax check of the PowerShell scripts.
+2. **build:** on native runners for each release target (Linux x86_64/aarch64 musl, macOS Apple Silicon/Intel, Windows x64): tests, release build, `scripts/package-release.sh` (packages and smoke-tests the archive: `.tar.gz`, or `.zip` on Windows), and an installer test that upgrades an older install from the fresh package, then checks a repeat run is a no-op: `scripts/test-install.sh` for `install.sh`, `scripts/test-install.ps1` for `install.ps1` (which also checks the user `PATH` entry is added and removed).
+3. **release:** tags only, and only after every check and build passes. Re-verifies each checksum, writes `SHA256SUMS` and publishes the GitHub release with the archives, `install.sh` and `install.ps1`. Versions with a suffix such as `0.2.0-rc1` are published as prereleases, which the installer's "latest" skips.
 
 ### Releasing
 
