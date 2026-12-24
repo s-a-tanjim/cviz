@@ -540,7 +540,8 @@ fn live_update_with_fewer_turns_stays_in_bounds() {
 
 /// A home directory with agent transcripts; nothing outside it is ever read.
 pub(super) struct Machine {
-    pub(super) tmp: tempfile::TempDir,
+    _tmp: tempfile::TempDir,
+    pub(super) home: std::path::PathBuf,
 }
 
 impl Machine {
@@ -552,7 +553,9 @@ impl Machine {
         let name = format!("{micros}-{nth}");
         let mut dir = tempfile::Builder::new();
         let dir = dir.prefix(&name).rand_bytes(0).tempdir();
-        Self { tmp: dir.unwrap() }
+        let tmp = dir.unwrap();
+        let home = crate::usage::project::listed_path(tmp.path());
+        Self { _tmp: tmp, home }
     }
 
     /// Two projects: `app` with three sessions and a subagent, `lib` with one by Codex.
@@ -574,7 +577,7 @@ impl Machine {
     }
 
     pub(super) fn dir(&self, name: &str) -> std::path::PathBuf {
-        let dir = self.tmp.path().join(name);
+        let dir = self.home.join(name);
         std::fs::create_dir_all(&dir).unwrap();
         dir
     }
@@ -598,7 +601,7 @@ impl Machine {
         let folder: String = (self.dir(project).to_str().unwrap().chars())
             .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
             .collect();
-        let root = self.tmp.path().join(".claude/projects");
+        let root = self.home.join(".claude/projects");
         root.join(folder).join(format!("{id}.jsonl"))
     }
 
@@ -643,10 +646,7 @@ impl Machine {
 
     pub(super) fn codex(&self, project: &str, id: &str, minutes_ago: u64, prompt: &str) {
         let at = (chrono::Utc::now() - chrono::TimeDelta::minutes(minutes_ago as i64)).to_rfc3339();
-        let path = self
-            .tmp
-            .path()
-            .join(format!(".codex/sessions/2026/{id}.jsonl"));
+        let path = self.home.join(format!(".codex/sessions/2026/{id}.jsonl"));
         let usage = serde_json::json!({"input_tokens": 700, "cached_input_tokens": 200,
             "output_tokens": 30, "total_tokens": 730});
         self.write(
@@ -668,7 +668,7 @@ impl Machine {
 
     pub(super) fn library(&self, cwd: &str) -> Library {
         Library::new(Some(LibraryConfig {
-            roots: crate::usage::roots::SessionRoots::from_home(self.tmp.path()),
+            roots: crate::usage::roots::SessionRoots::from_home(&self.home),
             cache: None,
             cwd: self.dir(cwd),
         }))
@@ -1092,14 +1092,14 @@ fn sessions_copied_along_with_a_rename_stay_in_this_directory() {
     let longer = m.claude_path("old", "r1");
     let lines = m.claude_lines("old", 3 * 24 * 60, "Before the rename", 7_000, 5);
     m.write(&longer, 3 * 24 * 60, &lines);
-    std::fs::remove_dir(m.tmp.path().join("old")).unwrap();
+    std::fs::remove_dir(m.home.join("old")).unwrap();
 
     let tui = m.open("app", (120, 40));
     assert_eq!(home_titles(&tui.app).len(), 3 + 4, "{}", tui.screen());
-    let roots = crate::usage::roots::SessionRoots::from_home(m.tmp.path());
+    let roots = crate::usage::roots::SessionRoots::from_home(&m.home);
     let all = crate::usage::index::build_index(&roots, None, |_, _| {});
     let app = m.dir("app");
-    let project = crate::usage::project::project_for_dir(&all, &app, m.tmp.path());
+    let project = crate::usage::project::project_for_dir(&all, &app, &m.home);
     assert_eq!(project, app);
     let here = all.iter().filter(|s| s.project_root.as_ref() == Some(&app));
     assert_eq!(here.filter(|s| !s.is_subagent).count(), 3 + 4);

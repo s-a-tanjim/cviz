@@ -120,20 +120,21 @@ pub fn parse_api_request_value(
 fn detect_format(trimmed: &str, path: Option<&Path>) -> InputFormat {
     // Path hints first for known directory structures
     if let Some(p) = path {
-        let p_str = p.to_string_lossy();
-        if p_str.contains("/.claude/projects/") || p_str.contains("\\.claude\\projects\\") {
+        // Windows accepts both separators, also within one path.
+        let p_str = p.to_string_lossy().replace('\\', "/");
+        if p_str.contains("/.claude/projects/") {
             return InputFormat::ClaudeCode;
         }
-        if p_str.contains("/.codex/sessions/") || p_str.contains("\\.codex\\sessions\\") {
+        if p_str.contains("/.codex/sessions/") {
             return InputFormat::Codex;
         }
-        if p_str.contains("/.gemini/antigravity/") || p_str.contains("\\.gemini\\antigravity\\") {
+        if p_str.contains("/.gemini/antigravity/") {
             return InputFormat::Antigravity;
         }
-        if p_str.contains("/.gemini/tmp/") || p_str.contains("\\.gemini\\tmp\\") {
+        if p_str.contains("/.gemini/tmp/") {
             return InputFormat::Gemini;
         }
-        if p_str.contains("/opencode/") || p_str.contains("\\opencode\\") {
+        if p_str.contains("/opencode/") {
             return InputFormat::OpenCode;
         }
     }

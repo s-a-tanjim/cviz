@@ -1125,6 +1125,18 @@ mod tests {
     }
 
     #[test]
+    fn folders_are_known_with_either_separator() {
+        let dir = tempfile::tempdir().unwrap();
+        let name = r"\.gemini\antigravity/brain\c.jsonl";
+        let file = PathBuf::from(format!("{}{name}", dir.path().display()));
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let line = json!({"type": "USER_INPUT", "created_at": T, "content": "Plan it"});
+        fs::write(&file, line.to_string()).unwrap();
+        let session = parse_file(&file, InputFormat::Auto).unwrap();
+        assert_eq!(session.source, SourceKind::Antigravity);
+    }
+
+    #[test]
     fn antigravity() {
         let s = scan_lines(
             ".gemini/antigravity/brain/conv-id/.system_generated/logs/transcript.jsonl",
