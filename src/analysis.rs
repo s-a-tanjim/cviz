@@ -1,27 +1,36 @@
-use crate::model::{BlockCategory, CompactionEvent, ContextBlock, Session, Turn, format_tokens};
+use crate::model::{
+    BlockCategory, CompactionEvent, ContextBlock, Session, Turn, format_tokens, hash_str,
+};
 use crate::tokenizer::estimate_turn_cost_usd;
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 /// Populate computed indices, totals, turn deltas, prefix-cache boundaries, and compaction events.
 pub fn finalize_session(session: &mut Session) {
-    let mut first_seen_turn: HashMap<(u64, String), usize> = HashMap::new();
+    let mut first_seen_turn: HashMap<(u64, u64), usize> = HashMap::new();
     let mut prev_hashes: Vec<u64> = Vec::new();
     let mut prev_total: usize = 0;
+    // Only then does a figure of zero mean that nothing was cached.
+    let reports_cache =
+        (session.turns.iter()).any(|t| t.usage.as_ref().is_some_and(|u| u.cache_read_tokens > 0));
 
     for (t_idx, turn) in session.turns.iter_mut().enumerate() {
         let one_based = t_idx + 1;
         turn.index = one_based;
 
+        reconcile_with_usage(turn);
         let mut total = 0usize;
         let mut has_compaction_block = false;
         for (b_idx, block) in turn.blocks.iter_mut().enumerate() {
             block.index = b_idx;
             total += block.tokens;
-            if block.source_group.as_deref() == Some("compaction") {
+            // The summary stays in the window; only its arrival is a compaction.
+            if block.source_group.as_deref() == Some("compaction")
+                && !prev_hashes.contains(&block.content_hash)
+            {
                 has_compaction_block = true;
             }
-            let key = (block.content_hash, block.label.clone());
+            let key = (block.content_hash, hash_str(&block.label));
             let seen = *first_seen_turn.entry(key).or_insert(one_based);
             block.turn_added = seen;
         }
@@ -52,10 +61,17 @@ pub fn finalize_session(session: &mut Session) {
             .as_ref()
             .map(|u| u.cache_read_tokens)
             .unwrap_or(0);
-        if api_cache_read > 0 {
+        let has_usage = turn.usage.as_ref().is_some_and(|u| u.input_tokens > 0);
+        if api_cache_read > 0 || (reports_cache && has_usage) {
             let effective = api_cache_read.min(turn.total_tokens);
             turn.cache_prefix_tokens = effective;
-            if lcp_len > 0 {
+            // Far less was read than stayed the same: the cache was lost, not the content.
+            let lost = structural_cache_tokens.saturating_sub(effective);
+            let is_lost = lost >= 5_000 && lost * 5 >= structural_cache_tokens;
+            if is_lost {
+                turn.blocks.iter_mut().for_each(|b| b.cached = false);
+            }
+            if lcp_len > 0 && !is_lost {
                 turn.cache_boundary_block = Some(lcp_len - 1);
             } else {
                 // Single-turn API payload with real cache_read_tokens: mark blocks up to boundary
@@ -114,6 +130,30 @@ pub fn finalize_session(session: &mut Session) {
     }
 }
 
+/// Transcripts do not say exactly which records were sent, so a rebuilt context can come out too
+/// big. The API knows how big it was; if the blocks exceed that by a wide margin, scale them.
+fn reconcile_with_usage(turn: &mut Turn) {
+    let usage = turn.usage.as_ref().filter(|u| u.input_tokens > 0);
+    // Blocks may include the response, and their token counts are estimates.
+    let reported = usage.map(|u| u.input_tokens + u.output_tokens);
+    let Some(reported) = reported.or(turn.size_hint) else {
+        return;
+    };
+    let sum: usize = turn.blocks.iter().map(|b| b.tokens).sum();
+    if sum <= reported + (reported / 5).max(2_000) {
+        return;
+    }
+    let factor = reported as f64 / sum as f64;
+    for block in &mut turn.blocks {
+        block.tokens = (block.tokens as f64 * factor).round() as usize;
+    }
+    turn.approximate = true;
+}
+
+/// What [`Turn::approximate`] means for the figures on screen.
+pub const APPROXIMATE: &str =
+    "The total is what the API reported; the per-block split is estimated.";
+
 /// Per-category token summary for a single turn.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CategoryStat {
@@ -141,6 +181,8 @@ pub struct BudgetStats {
     pub chars_per_token: f64,
     pub block_count: usize,
     pub estimated_cost_usd: f64,
+    /// See [`Turn::approximate`].
+    pub approximate: bool,
     pub categories: Vec<CategoryStat>,
 }
 
@@ -194,7 +236,10 @@ pub fn compute_budget(session: &Session, turn: &Turn) -> BudgetStats {
         .map(|u| u.cache_write_tokens)
         .unwrap_or(0);
     let output_tokens = turn.usage.as_ref().map(|u| u.output_tokens).unwrap_or(0);
-    let est_cost = estimate_turn_cost_usd(&model, used, cache_hit, cache_write, output_tokens);
+    // The blocks may include the answer, which is not part of the input.
+    let sent = turn.usage.as_ref().map_or(0, |u| u.input_tokens);
+    let input = if sent > 0 { sent.min(used) } else { used };
+    let est_cost = estimate_turn_cost_usd(&model, input, cache_hit, cache_write, output_tokens);
 
     BudgetStats {
         turn_index: turn.index,
@@ -215,6 +260,7 @@ pub fn compute_budget(session: &Session, turn: &Turn) -> BudgetStats {
         },
         block_count: turn.blocks.len(),
         estimated_cost_usd: est_cost,
+        approximate: turn.approximate,
         categories,
     }
 }
@@ -356,7 +402,8 @@ pub fn build_token_tree(session: &Session, turn: &Turn) -> TreeNode {
     let called_tools = collect_called_tools(session);
 
     // Group blocks: category -> source_group -> Vec<&ContextBlock>
-    let mut by_cat: HashMap<BlockCategory, HashMap<String, Vec<&ContextBlock>>> = HashMap::new();
+    // Ordered maps, so that the stable sorts below leave equal-sized rows in a fixed order.
+    let mut by_cat: BTreeMap<BlockCategory, BTreeMap<String, Vec<&ContextBlock>>> = BTreeMap::new();
     for b in &turn.blocks {
         let grp = b
             .source_group
@@ -481,7 +528,7 @@ pub fn build_token_tree(session: &Session, turn: &Turn) -> TreeNode {
             tokens: cat_tokens,
             pct_of_total: (cat_tokens as f64 / total as f64) * 100.0,
             block_count: cat_count,
-            badge: Some(format!("{cat_count} blocks")),
+            badge: Some(blocks_badge(cat_count)),
             block_index: None,
             children: group_nodes,
         });
@@ -496,10 +543,14 @@ pub fn build_token_tree(session: &Session, turn: &Turn) -> TreeNode {
         tokens: turn.total_tokens,
         pct_of_total: 100.0,
         block_count: turn.blocks.len(),
-        badge: Some(format!("{} blocks", turn.blocks.len())),
+        badge: Some(blocks_badge(turn.blocks.len())),
         block_index: None,
         children: cat_nodes,
     }
+}
+
+fn blocks_badge(n: usize) -> String {
+    format!("{n} block{}", if n == 1 { "" } else { "s" })
 }
 
 pub fn flatten_tree(
@@ -626,6 +677,8 @@ pub struct TimelineRow {
     pub category_tokens: Vec<(BlockCategory, usize)>,
     pub top_driver: Option<String>,
     pub cache_buster: Option<String>,
+    /// See [`Turn::approximate`].
+    pub approximate: bool,
 }
 
 pub fn build_timeline(session: &Session) -> Vec<TimelineRow> {
@@ -654,7 +707,7 @@ pub fn build_timeline(session: &Session) -> Vec<TimelineRow> {
 
         // Detect cache-busting prefix mutation vs previous turn
         let cache_buster = if i > 0 && turn.compaction.is_none() {
-            detect_prefix_mutation(&session.turns[i - 1], turn).map(|m| {
+            prefix_mutation(&session.turns[i - 1], turn).map(|m| {
                 format!(
                     "prefix mutated at '{}' (-{} cached)",
                     m.block_label,
@@ -666,6 +719,7 @@ pub fn build_timeline(session: &Session) -> Vec<TimelineRow> {
         };
 
         rows.push(TimelineRow {
+            approximate: turn.approximate,
             turn_index: turn.index,
             total_tokens: turn.total_tokens,
             delta_tokens: turn.delta_tokens,
@@ -688,7 +742,7 @@ pub struct PrefixMutation {
     pub invalidated_tokens: usize,
 }
 
-fn detect_prefix_mutation(prev: &Turn, cur: &Turn) -> Option<PrefixMutation> {
+pub fn prefix_mutation(prev: &Turn, cur: &Turn) -> Option<PrefixMutation> {
     if cur.compaction.is_some() {
         return None;
     }
@@ -738,6 +792,8 @@ pub struct DiffEntry {
     pub tokens_after: usize,
     pub delta_tokens: isize,
     pub block_index_after: Option<usize>,
+    #[serde(skip)]
+    pub block_index_before: Option<usize>,
     pub cache_buster: bool,
 }
 
@@ -753,104 +809,101 @@ pub struct TurnDiff {
     pub added_tokens: usize,
     pub removed_tokens: usize,
     pub mutated_blocks: usize,
+    /// Net change from blocks that are in both turns.
+    pub mutated_delta: isize,
     pub entries: Vec<DiffEntry>,
 }
 
 pub fn diff_turns(from: &Turn, to: &Turn) -> TurnDiff {
-    let mut entries = Vec::new();
+    let mut diff = TurnDiff {
+        from_turn: from.index,
+        to_turn: to.index,
+        tokens_before: from.total_tokens,
+        tokens_after: to.total_tokens,
+        net_delta: to.total_tokens as isize - from.total_tokens as isize,
+        unchanged_blocks: 0,
+        unchanged_tokens: 0,
+        added_tokens: 0,
+        removed_tokens: 0,
+        mutated_blocks: 0,
+        mutated_delta: 0,
+        entries: Vec::new(),
+    };
+    // Blocks with the same content, which may still count differently.
+    let mut same: Vec<(&ContextBlock, &ContextBlock)> = Vec::new();
 
     // 1. Exact matching prefix (preserved prompt cache!)
-    let min_len = from.blocks.len().min(to.blocks.len());
-    let mut lcp = 0usize;
-    while lcp < min_len && from.blocks[lcp].content_hash == to.blocks[lcp].content_hash {
-        lcp += 1;
-    }
+    let pairs = from.blocks.iter().zip(&to.blocks);
+    same.extend(pairs.take_while(|(a, b)| a.content_hash == b.content_hash));
+    let lcp = same.len();
+    let (mut old, mut new) = (&from.blocks[lcp..], &to.blocks[lcp..]);
 
-    let mut unchanged_blocks = lcp;
-    let mut unchanged_tokens: usize = to.blocks[..lcp].iter().map(|b| b.tokens).sum();
-    let mut mutated_blocks = 0usize;
-    let mut added_tokens = 0usize;
-    let mut removed_tokens = 0usize;
-
-    // 2. Check if block right at `lcp` mutated in place (same category & label)
-    let mut from_start = lcp;
-    let mut to_start = lcp;
-    if lcp < from.blocks.len() && lcp < to.blocks.len() {
-        let fb = &from.blocks[lcp];
-        let tb = &to.blocks[lcp];
-        if fb.category == tb.category
-            && (fb.label == tb.label || fb.source_group == tb.source_group)
-        {
-            mutated_blocks += 1;
-            let remaining_invalidated: usize = from.blocks[lcp..].iter().map(|b| b.tokens).sum();
-            entries.push(DiffEntry {
-                kind: DiffKind::Mutated,
-                category: tb.category,
-                label: tb.label.clone(),
-                tokens_before: fb.tokens,
-                tokens_after: tb.tokens,
-                delta_tokens: tb.tokens as isize - fb.tokens as isize,
-                block_index_after: Some(tb.index),
-                cache_buster: remaining_invalidated >= 2_000,
-            });
-            from_start += 1;
-            to_start += 1;
-        }
+    // 2. Check if the block right after it mutated in place (same category & label)
+    if let ([fb, old_rest @ ..], [tb, new_rest @ ..]) = (old, new)
+        && fb.category == tb.category
+        && (fb.label == tb.label || fb.source_group == tb.source_group)
+    {
+        let invalidated: usize = old.iter().map(|b| b.tokens).sum();
+        diff.push_mutated(tb, fb.tokens, tb.tokens, invalidated >= 2_000);
+        (old, new) = (old_rest, new_rest);
     }
 
     // 3. Multiset match remaining blocks by content_hash so shifted blocks stay Unchanged
-    let mut from_counts: HashMap<u64, usize> = HashMap::new();
-    for b in &from.blocks[from_start..] {
-        *from_counts.entry(b.content_hash).or_insert(0) += 1;
+    let mut unmatched: HashMap<u64, VecDeque<usize>> = HashMap::new();
+    for (i, b) in old.iter().enumerate() {
+        unmatched.entry(b.content_hash).or_default().push_back(i);
     }
-
-    let mut matched_from_hashes: HashMap<u64, usize> = HashMap::new();
-    for b in &to.blocks[to_start..] {
-        if let Some(cnt) = from_counts.get_mut(&b.content_hash)
-            && *cnt > 0
-        {
-            *cnt -= 1;
-            *matched_from_hashes.entry(b.content_hash).or_insert(0) += 1;
-            unchanged_blocks += 1;
-            unchanged_tokens += b.tokens;
+    let mut removed = vec![true; old.len()];
+    for b in new {
+        let found = unmatched.get_mut(&b.content_hash);
+        if let Some(i) = found.and_then(VecDeque::pop_front) {
+            removed[i] = false;
+            same.push((&old[i], b));
         } else {
-            added_tokens += b.tokens;
-            entries.push(DiffEntry {
-                kind: DiffKind::Added,
-                category: b.category,
-                label: b.label.clone(),
-                tokens_before: 0,
-                tokens_after: b.tokens,
-                delta_tokens: b.tokens as isize,
-                block_index_after: Some(b.index),
-                cache_buster: false,
-            });
+            diff.added_tokens += b.tokens;
+            diff.push(DiffKind::Added, b, 0, b.tokens);
         }
     }
 
     // Any blocks from `from` not matched in `to` were removed / compacted
-    for b in &from.blocks[from_start..] {
-        if let Some(cnt) = matched_from_hashes.get_mut(&b.content_hash)
-            && *cnt > 0
-        {
-            *cnt -= 1;
-        } else {
-            removed_tokens += b.tokens;
-            entries.push(DiffEntry {
-                kind: DiffKind::Removed,
-                category: b.category,
-                label: b.label.clone(),
-                tokens_before: b.tokens,
-                tokens_after: 0,
-                delta_tokens: -(b.tokens as isize),
-                block_index_after: None,
-                cache_buster: false,
-            });
+    for (b, _) in old.iter().zip(removed).filter(|(_, removed)| *removed) {
+        diff.removed_tokens += b.tokens;
+        diff.push(DiffKind::Removed, b, b.tokens, 0);
+    }
+
+    // 4. Estimates can change while the content stays: a gap to the API's figure grows, or a
+    // turn was scaled to match it.
+    let (mut rescaled, mut before, mut after) = (0, 0, 0);
+    for (a, b) in same {
+        if a.tokens != b.tokens && b.is_inferred() {
+            diff.push_mutated(b, a.tokens, b.tokens, false);
+            continue;
         }
+        diff.unchanged_blocks += 1;
+        diff.unchanged_tokens += b.tokens;
+        if a.tokens != b.tokens {
+            rescaled += 1;
+            before += a.tokens;
+            after += b.tokens;
+        }
+    }
+    if before != after {
+        diff.mutated_delta += after as isize - before as isize;
+        diff.entries.push(DiffEntry {
+            kind: DiffKind::Mutated,
+            category: BlockCategory::Unitemised,
+            label: format!("new estimate for {rescaled} blocks with the same content"),
+            tokens_before: before,
+            tokens_after: after,
+            delta_tokens: after as isize - before as isize,
+            block_index_after: None,
+            block_index_before: None,
+            cache_buster: false,
+        });
     }
 
     // Sort: Mutated first, then Added (largest first), then Removed (largest first)
-    entries.sort_by(|a, b| {
+    diff.entries.sort_by(|a, b| {
         let rank = |k: DiffKind| match k {
             DiffKind::Mutated => 0,
             DiffKind::Added => 1,
@@ -863,19 +916,31 @@ pub fn diff_turns(from: &Turn, to: &Turn) -> TurnDiff {
                 .cmp(&a.tokens_after.max(a.tokens_before))
         })
     });
+    diff
+}
 
-    TurnDiff {
-        from_turn: from.index,
-        to_turn: to.index,
-        tokens_before: from.total_tokens,
-        tokens_after: to.total_tokens,
-        net_delta: to.total_tokens as isize - from.total_tokens as isize,
-        unchanged_blocks,
-        unchanged_tokens,
-        added_tokens,
-        removed_tokens,
-        mutated_blocks,
-        entries,
+impl TurnDiff {
+    fn push(&mut self, kind: DiffKind, b: &ContextBlock, before: usize, after: usize) {
+        self.entries.push(DiffEntry {
+            kind,
+            category: b.category,
+            label: b.label.clone(),
+            tokens_before: before,
+            tokens_after: after,
+            delta_tokens: after as isize - before as isize,
+            block_index_after: (kind != DiffKind::Removed).then_some(b.index),
+            block_index_before: (kind == DiffKind::Removed).then_some(b.index),
+            cache_buster: false,
+        });
+    }
+
+    fn push_mutated(&mut self, b: &ContextBlock, before: usize, after: usize, cache_buster: bool) {
+        self.push(DiffKind::Mutated, b, before, after);
+        self.mutated_blocks += 1;
+        self.mutated_delta += after as isize - before as isize;
+        if let Some(entry) = self.entries.last_mut() {
+            entry.cache_buster = cache_buster;
+        }
     }
 }
 
@@ -907,6 +972,9 @@ pub struct LintFinding {
     pub wasted_tokens: usize,
     pub recommendation: String,
     pub block_index: Option<usize>,
+    /// 1-based turn that `block_index` refers to, if it is not the one examined.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub block_turn: Option<usize>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -916,9 +984,40 @@ pub struct LintReport {
     pub findings: Vec<LintFinding>,
 }
 
+/// What [`lint_turn`] needs from the rest of the session. Collecting it walks every block of
+/// every turn, so keep it around when linting several turns of one session.
+pub struct LintContext {
+    called_tools: HashSet<String>,
+    /// In turn order.
+    mutations: Vec<PrefixMutation>,
+}
+
+impl LintContext {
+    pub fn of(session: &Session) -> Self {
+        Self {
+            called_tools: collect_called_tools(session),
+            mutations: session
+                .turns
+                .windows(2)
+                .filter_map(|pair| prefix_mutation(&pair[0], &pair[1]))
+                .collect(),
+        }
+    }
+}
+
 pub fn lint_session(session: &Session, turn: &Turn) -> LintReport {
+    lint_turn(&LintContext::of(session), session.context_limit, turn)
+}
+
+pub fn lint_turn(context: &LintContext, context_limit: usize, turn: &Turn) -> LintReport {
     let mut findings = Vec::new();
-    let limit = session.context_limit.max(1);
+    // What could go from each block. Findings overlap, so their figures don't add up.
+    let mut freeable: HashMap<usize, usize> = HashMap::new();
+    let mut can_free = |block: &ContextBlock, tokens: usize| {
+        let most = freeable.entry(block.index).or_default();
+        *most = tokens.max(*most);
+    };
+    let limit = context_limit.max(1);
     let total = turn.total_tokens.max(1);
 
     // 1. Context Saturation
@@ -937,6 +1036,7 @@ pub fn lint_session(session: &Session, turn: &Turn) -> LintReport {
             recommendation: "Trigger compaction or clear large stale tool outputs immediately."
                 .to_string(),
             block_index: None,
+            block_turn: None,
         });
     } else if used_pct >= 75.0 {
         findings.push(LintFinding {
@@ -954,12 +1054,14 @@ pub fn lint_session(session: &Session, turn: &Turn) -> LintReport {
                 "Consider compacting old tool outputs before running another large command."
                     .to_string(),
             block_index: None,
+            block_turn: None,
         });
     }
 
     // 2. Duplicate file reads or duplicate large blocks
-    let mut by_file: HashMap<String, Vec<&ContextBlock>> = HashMap::new();
-    let mut by_hash: HashMap<u64, Vec<&ContextBlock>> = HashMap::new();
+    // (ordered maps here and below keep the findings' order reproducible)
+    let mut by_file: BTreeMap<String, Vec<&ContextBlock>> = BTreeMap::new();
+    let mut by_hash: BTreeMap<u64, Vec<&ContextBlock>> = BTreeMap::new();
     for b in &turn.blocks {
         let is_read_tool = b.tool_name.as_deref().is_none_or(|t| {
             let tl = t.to_lowercase();
@@ -974,7 +1076,7 @@ pub fn lint_session(session: &Session, turn: &Turn) -> LintReport {
             && let Some(ref fp) = b.file_path
         {
             by_file.entry(fp.clone()).or_default().push(b);
-        } else if b.tokens >= 500 {
+        } else if b.tokens >= 500 && !b.is_inferred() {
             by_hash.entry(b.content_hash).or_default().push(b);
         }
     }
@@ -984,6 +1086,10 @@ pub fn lint_session(session: &Session, turn: &Turn) -> LintReport {
             let sum: usize = list.iter().map(|b| b.tokens).sum();
             let max_one = list.iter().map(|b| b.tokens).max().unwrap_or(0);
             let wasted = sum.saturating_sub(max_one);
+            let kept = list.iter().position(|b| b.tokens == max_one);
+            for (_, b) in list.iter().enumerate().filter(|(i, _)| Some(*i) != kept) {
+                can_free(b, b.tokens);
+            }
             findings.push(LintFinding {
                 rule: "duplicate-file-read".to_string(),
                 severity: if wasted >= 5_000 {
@@ -993,16 +1099,17 @@ pub fn lint_session(session: &Session, turn: &Turn) -> LintReport {
                 },
                 title: format!("Duplicate file read: `{fp}` ({}x)", list.len()),
                 detail: format!(
-                    "Same file appears {} times in tool results ({} total, ~{} redundant).",
+                    "The window holds {} copies of it, {} in all. About {} is repeated.",
                     list.len(),
                     format_tokens(sum),
                     format_tokens(wasted)
                 ),
                 wasted_tokens: wasted,
                 recommendation:
-                    "Deduplicate earlier read_file outputs or read targeted line ranges."
+                    "Read only the lines that are needed, or compact once the file has changed."
                         .to_string(),
                 block_index: list.last().map(|b| b.index),
+                block_turn: None,
             });
         }
     }
@@ -1011,26 +1118,26 @@ pub fn lint_session(session: &Session, turn: &Turn) -> LintReport {
         if list.len() > 1 {
             let first = list[0];
             let wasted = first.tokens * (list.len() - 1);
+            list[1..].iter().for_each(|b| can_free(b, b.tokens));
             findings.push(LintFinding {
                 rule: "duplicate-block".to_string(),
                 severity: Severity::Warning,
                 title: format!("Identical block repeated {}x: {}", list.len(), first.label),
                 detail: format!(
-                    "Exact duplicate content (~{} wasted across repeats).",
+                    "The same text is there more than once; about {} is repeated.",
                     format_tokens(wasted)
                 ),
                 wasted_tokens: wasted,
-                recommendation:
-                    "Collapse or reference repeated context blocks instead of resending."
-                        .to_string(),
+                recommendation: "Send it once and refer to it afterwards.".to_string(),
                 block_index: list.last().map(|b| b.index),
+                block_turn: None,
             });
         }
     }
 
     // 3. Dead / Unused Tool Schemas (grouped by MCP server / source_group)
-    let called_tools = collect_called_tools(session);
-    let mut schema_groups: HashMap<String, Vec<&ContextBlock>> = HashMap::new();
+    let called_tools = &context.called_tools;
+    let mut schema_groups: BTreeMap<String, Vec<&ContextBlock>> = BTreeMap::new();
     for b in &turn.blocks {
         if b.category == BlockCategory::ToolDefs {
             let grp = b
@@ -1053,6 +1160,7 @@ pub fn lint_session(session: &Session, turn: &Turn) -> LintReport {
         let wasted: usize = unused.iter().map(|b| b.tokens).sum();
         if unused.len() >= 3 && wasted >= 1_500 {
             let used_cnt = defs.len() - unused.len();
+            unused.iter().for_each(|b| can_free(b, b.tokens));
             findings.push(LintFinding {
                 rule: "dead-tool-schemas".to_string(),
                 severity: if wasted >= 8_000 {
@@ -1066,16 +1174,17 @@ pub fn lint_session(session: &Session, turn: &Turn) -> LintReport {
                     defs.len()
                 ),
                 detail: format!(
-                    "{} tools defined ({} used); {} tokens of unused schemas loaded on every turn.",
+                    "{} tools defined, {} used. The rest adds {} tokens to every request.",
                     defs.len(),
                     used_cnt,
                     format_tokens(wasted)
                 ),
                 wasted_tokens: wasted,
                 recommendation: format!(
-                    "Disable unused `{grp}` tools or switch to lazy/deferred tool schema loading."
+                    "Turn off what you don't need from `{grp}`, or load its tools on demand."
                 ),
                 block_index: unused.first().map(|b| b.index),
+                block_turn: None,
             });
         }
     }
@@ -1083,8 +1192,11 @@ pub fn lint_session(session: &Session, turn: &Turn) -> LintReport {
     // 4. Oversized single blocks (>10% of limit or >15k tokens)
     let big_threshold = (limit / 10).clamp(8_000, 15_000);
     for b in &turn.blocks {
-        if b.tokens >= big_threshold {
+        if b.tokens >= big_threshold
+            && let Some(advice) = trimming_advice(b)
+        {
             let pct = (b.tokens as f64 / total as f64) * 100.0;
+            can_free(b, b.tokens.saturating_sub(2_000));
             findings.push(LintFinding {
                 rule: "oversized-block".to_string(),
                 severity: if b.tokens >= 25_000 {
@@ -1099,24 +1211,44 @@ pub fn lint_session(session: &Session, turn: &Turn) -> LintReport {
                     pct
                 ),
                 detail: format!(
-                    "Single {} block occupies {} tokens ({} chars).",
-                    b.category.label(),
-                    format_tokens(b.tokens),
+                    "One {} block with {} characters, sent again with every request.",
+                    b.category.label().to_lowercase(),
                     b.chars
                 ),
                 wasted_tokens: b.tokens.saturating_sub(2_000),
-                recommendation:
-                    "Truncate verbose output, filter stderr/logs, or avoid loading generated lockfiles."
-                        .to_string(),
+                recommendation: advice.to_string(),
                 block_index: Some(b.index),
+                block_turn: None,
             });
         }
     }
 
+    // Not a problem to fix, but worth knowing before looking for what fills the window.
+    let hidden = turn.blocks.iter();
+    let hidden = hidden.filter(|b| b.category == BlockCategory::Unitemised);
+    let hidden: usize = hidden.map(|b| b.tokens).sum();
+    if hidden >= 8_000 && hidden * 10 >= total {
+        findings.push(LintFinding {
+            rule: "not-itemised".to_string(),
+            severity: Severity::Info,
+            title: format!(
+                "{} tokens ({:.1}%) are not itemised in the transcript",
+                format_tokens(hidden),
+                hidden as f64 / total as f64 * 100.0
+            ),
+            detail: "The API counted them, but the transcript does not say what they are: attachments, reminders, encrypted reasoning and estimation error.".to_string(),
+            wasted_tokens: 0,
+            recommendation: "Nothing to trim here; `cviz proxy --tui` shows the real request."
+                .to_string(),
+            block_index: None,
+            block_turn: None,
+        });
+    }
+
     // 5. Cache-Busting Prefix Mutations across turns up to this turn
-    for t_idx in 1..turn.index.min(session.turns.len()) {
-        if let Some(m) = detect_prefix_mutation(&session.turns[t_idx - 1], &session.turns[t_idx]) {
-            findings.push(LintFinding {
+    let earlier = context.mutations.iter();
+    for m in earlier.take_while(|m| m.turn_index <= turn.index) {
+        findings.push(LintFinding {
                 rule: "cache-buster".to_string(),
                 severity: Severity::Error,
                 title: format!(
@@ -1124,7 +1256,7 @@ pub fn lint_session(session: &Session, turn: &Turn) -> LintReport {
                     m.turn_index, m.block_label
                 ),
                 detail: format!(
-                    "Early block #{} mutated between Turn {} and Turn {}, invalidating ~{} cached prefix tokens.",
+                    "Block #{} changed between turn {} and turn {}, so {} tokens after it were processed again.",
                     m.block_index + 1,
                     m.turn_index - 1,
                     m.turn_index,
@@ -1132,15 +1264,11 @@ pub fn lint_session(session: &Session, turn: &Turn) -> LintReport {
                 ),
                 wasted_tokens: m.invalidated_tokens,
                 recommendation:
-                    "Keep timestamps, git status, and dynamic metadata out of the static prefix (append them near the end of the prompt)."
+                    "Keep what changes, like times and git status, at the end of the prompt."
                         .to_string(),
-                block_index: if m.turn_index == turn.index {
-                    Some(m.block_index)
-                } else {
-                    None
-                },
+                block_index: Some(m.block_index),
+                block_turn: (m.turn_index != turn.index).then_some(m.turn_index),
             });
-        }
     }
 
     // 6. High Tool-Result Noise Ratio (>65%)
@@ -1165,11 +1293,12 @@ pub fn lint_session(session: &Session, turn: &Turn) -> LintReport {
             recommendation: "Summarize or prune stale tool outputs after extracting needed facts."
                 .to_string(),
             block_index: None,
+            block_turn: None,
         });
     }
 
     // 7. Repeated Tool Error Loop
-    let mut err_by_tool: HashMap<String, Vec<&ContextBlock>> = HashMap::new();
+    let mut err_by_tool: BTreeMap<String, Vec<&ContextBlock>> = BTreeMap::new();
     for b in &turn.blocks {
         if b.is_error {
             let name = b.tool_name.clone().unwrap_or_else(|| b.label.clone());
@@ -1179,6 +1308,7 @@ pub fn lint_session(session: &Session, turn: &Turn) -> LintReport {
     for (tool, errs) in err_by_tool {
         if errs.len() >= 2 {
             let sum: usize = errs.iter().map(|b| b.tokens).sum();
+            errs.iter().for_each(|b| can_free(b, b.tokens));
             findings.push(LintFinding {
                 rule: "error-retry-loop".to_string(),
                 severity: Severity::Warning,
@@ -1196,6 +1326,7 @@ pub fn lint_session(session: &Session, turn: &Turn) -> LintReport {
                     "Drop superseded error tracebacks once the underlying failure is resolved."
                         .to_string(),
                 block_index: errs.last().map(|b| b.index),
+                block_turn: None,
             });
         }
     }
@@ -1204,17 +1335,36 @@ pub fn lint_session(session: &Session, turn: &Turn) -> LintReport {
         a.severity
             .cmp(&b.severity)
             .then_with(|| b.wasted_tokens.cmp(&a.wasted_tokens))
+            .then_with(|| a.block_index.cmp(&b.block_index))
     });
 
-    // Avoid double-counting overlapping reclaimable tokens by capping at total_tokens
-    let raw_reclaimable: usize = findings.iter().map(|f| f.wasted_tokens).sum();
-    let total_reclaimable_tokens = raw_reclaimable.min(turn.total_tokens);
+    // A lost cache cost money once; there is nothing in the window to free.
+    let total_reclaimable_tokens = freeable.values().sum::<usize>().min(turn.total_tokens);
 
     LintReport {
         turn_index: turn.index,
         total_reclaimable_tokens,
         findings,
     }
+}
+
+/// How to make a large block smaller; `None` if the user has no way to.
+fn trimming_advice(b: &ContextBlock) -> Option<&'static str> {
+    if b.is_inferred() || b.source_group.as_deref() == Some("compaction") {
+        return None;
+    }
+    Some(match b.category {
+        BlockCategory::Thinking | BlockCategory::Unitemised => return None,
+        BlockCategory::System => "Shorten instruction files that are loaded into every session.",
+        BlockCategory::ToolDefs => "Disable the tool or defer loading it if it is rarely used.",
+        BlockCategory::User => "Put long pasted text into a file and have the agent read parts.",
+        BlockCategory::Assistant | BlockCategory::ToolCall => {
+            "Ask for edits in smaller steps instead of whole files at once."
+        }
+        BlockCategory::ToolResult | BlockCategory::Attachment | BlockCategory::Other => {
+            "Filter or shorten output before it gets here, and skip logs and lock files."
+        }
+    })
 }
 
 fn collect_called_tools(session: &Session) -> HashSet<String> {
@@ -1231,4 +1381,131 @@ fn collect_called_tools(session: &Session) -> HashSet<String> {
         }
     }
     called
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn block(category: BlockCategory, name: &str, tokens: usize) -> ContextBlock {
+        ContextBlock::new(category, "user", name, name, tokens)
+    }
+
+    fn inferred(category: BlockCategory, name: &str, tokens: usize) -> ContextBlock {
+        let mut b = block(category, name, tokens);
+        b.source_group = Some(crate::model::INFERRED_GROUP.to_string());
+        b
+    }
+
+    fn session(turns: Vec<Vec<ContextBlock>>) -> Session {
+        let mut s = crate::demo::build_demo_session();
+        s.context_limit = 1_000_000;
+        s.turns = (1..).map(Turn::new).take(turns.len()).collect();
+        for (turn, blocks) in s.turns.iter_mut().zip(turns) {
+            turn.blocks = blocks;
+        }
+        finalize_session(&mut s);
+        s
+    }
+
+    #[test]
+    fn inferred_blocks_are_not_reported_as_waste() {
+        let s = session(vec![vec![
+            inferred(BlockCategory::System, "prompt", 45_000),
+            inferred(BlockCategory::Unitemised, "gap", 120_000),
+            block(BlockCategory::ToolResult, "log", 30_000),
+        ]]);
+        let report = lint_session(&s, &s.turns[0]);
+        let oversized = |f: &&LintFinding| f.rule == "oversized-block";
+        let big: Vec<_> = report.findings.iter().filter(oversized).collect();
+        assert_eq!(big.len(), 1);
+        assert_eq!(big[0].block_index, Some(2));
+        assert_eq!(report.total_reclaimable_tokens, 28_000);
+        let note = report.findings.iter().find(|f| f.rule == "not-itemised");
+        let note = note.unwrap();
+        assert_eq!((note.severity, note.wasted_tokens), (Severity::Info, 0));
+        assert!(note.recommendation.contains("cviz proxy --tui"));
+    }
+
+    #[test]
+    fn diff_entries_add_up_to_the_net_change() {
+        let sum = |d: &TurnDiff| d.entries.iter().map(|e| e.delta_tokens).sum::<isize>();
+        let turn = |gap, log, new: Option<usize>| {
+            let mut blocks = vec![
+                inferred(BlockCategory::System, "prompt", 9_000),
+                inferred(BlockCategory::Unitemised, "gap", gap),
+                block(BlockCategory::ToolResult, "log", log),
+            ];
+            blocks.extend(new.map(|n| block(BlockCategory::User, "new", n)));
+            blocks
+        };
+        let s = session(vec![
+            turn(1_000, 5_000, None),
+            turn(20_000, 5_000, Some(300)),
+            turn(20_000, 4_000, None),
+        ]);
+        let grown = diff_turns(&s.turns[0], &s.turns[1]);
+        assert_eq!((grown.net_delta, sum(&grown)), (19_300, 19_300));
+        let gap = &grown.entries[0];
+        assert_eq!((gap.kind, gap.label.as_str()), (DiffKind::Mutated, "gap"));
+        assert_eq!((gap.tokens_before, gap.tokens_after), (1_000, 20_000));
+        assert!(!gap.cache_buster);
+        assert_eq!((grown.unchanged_blocks, grown.mutated_delta), (2, 19_000));
+
+        // The log is the same but counts less.
+        let scaled = diff_turns(&s.turns[1], &s.turns[2]);
+        assert_eq!((scaled.net_delta, sum(&scaled)), (-1_300, -1_300));
+    }
+
+    #[test]
+    fn a_turn_without_usage_is_judged_by_its_neighbour() {
+        let mut s = session(vec![vec![block(BlockCategory::User, "x", 900_000)]]);
+        assert!(!s.turns[0].approximate);
+        s.turns[0].size_hint = Some(100_000);
+        finalize_session(&mut s);
+        assert!(s.turns[0].approximate);
+        assert_eq!(s.turns[0].total_tokens, 100_000);
+    }
+
+    /// Every `HashMap` gets its own seed, so rebuilding in one process is enough to expose
+    /// iteration order leaking into the results.
+    #[test]
+    fn equal_sized_rows_and_findings_keep_their_order() {
+        let mut turn = Turn::new(1);
+        for i in 0..12 {
+            for copy in 0..2 {
+                for cat in [BlockCategory::ToolResult, BlockCategory::User] {
+                    let content = format!("{i} {}", cat.key());
+                    let mut b = ContextBlock::new(cat, "user", format!("b{i}"), content, 600);
+                    b.tool_name = Some(format!("tool{i}"));
+                    b.file_path = Some(format!("file{i}-{}", copy * (i % 2)));
+                    b.is_error = true;
+                    turn.blocks.push(b);
+                }
+            }
+        }
+        let mut session = crate::demo::build_demo_session();
+        session.turns = vec![turn];
+        finalize_session(&mut session);
+
+        let snapshot = || {
+            let turn = &session.turns[0];
+            let root = build_token_tree(&session, turn);
+            let rows: Vec<String> = flatten_tree(&root, &all_expanded_ids(&root), 0, 9)
+                .into_iter()
+                .map(|r| r.id)
+                .collect();
+            let findings: Vec<String> = lint_session(&session, turn)
+                .findings
+                .into_iter()
+                .map(|f| f.title)
+                .collect();
+            (rows, findings)
+        };
+        let first = snapshot();
+        assert!(first.0.len() > 40 && first.1.len() > 12);
+        for _ in 0..10 {
+            assert_eq!(snapshot(), first);
+        }
+    }
 }

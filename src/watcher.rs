@@ -1,37 +1,29 @@
-use crate::model::Session;
-use crate::parsers::{InputFormat, parse_file};
 use anyhow::{Context, Result};
-use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
-use std::path::PathBuf;
-use std::time::{Duration, Instant};
-use tokio::sync::watch;
+use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
+use std::path::{Path, PathBuf};
 
-/// Watch a session/transcript file on disk and publish re-parsed `Session` snapshots on change.
-pub fn spawn_file_watcher(
-    path: PathBuf,
-    format: InputFormat,
-    context_limit_override: Option<usize>,
-    initial: Session,
-) -> Result<(watch::Receiver<Session>, RecommendedWatcher)> {
-    let (tx, rx) = watch::channel(initial);
-    let canonical = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
-    let target_name = canonical.file_name().map(|n| n.to_os_string());
+/// Call `on_change` whenever `path` is written or replaced, until the returned watcher is
+/// dropped. Watches the directory, so it survives editors that replace the file.
+pub fn watch_file(
+    path: &Path,
+    on_change: impl Fn() + Send + 'static,
+) -> Result<RecommendedWatcher> {
+    let canonical = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let watch_dir = canonical
         .parent()
-        .map(|p| p.to_path_buf())
-        .unwrap_or_else(|| PathBuf::from("."));
-
-    let (evt_tx, mut evt_rx) = tokio::sync::mpsc::unbounded_channel::<()>();
+        .map_or_else(|| PathBuf::from("."), Path::to_path_buf);
 
     let mut watcher = notify::recommended_watcher(move |res: notify::Result<Event>| {
-        if let Ok(event) = res {
-            let matches_target = event
+        // Reading the file reports `Access` events too; reacting to those would make every
+        // reload trigger the next one.
+        if let Ok(event) = res
+            && !matches!(event.kind, EventKind::Access(_))
+            && event
                 .paths
                 .iter()
-                .any(|p| p == &canonical || p.file_name().map(|n| n.to_os_string()) == target_name);
-            if matches_target {
-                let _ = evt_tx.send(());
-            }
+                .any(|p| p == &canonical || p.file_name() == canonical.file_name())
+        {
+            on_change();
         }
     })
     .context("failed to create file watcher")?;
@@ -39,28 +31,5 @@ pub fn spawn_file_watcher(
     watcher
         .watch(&watch_dir, RecursiveMode::NonRecursive)
         .with_context(|| format!("failed to watch directory {}", watch_dir.display()))?;
-
-    let reload_path = path.clone();
-    tokio::spawn(async move {
-        let mut last_reload = Instant::now() - Duration::from_secs(1);
-        while evt_rx.recv().await.is_some() {
-            // Drain bursty write notifications (debounce 120ms)
-            tokio::time::sleep(Duration::from_millis(120)).await;
-            while evt_rx.try_recv().is_ok() {}
-
-            if last_reload.elapsed() < Duration::from_millis(100) {
-                continue;
-            }
-            last_reload = Instant::now();
-
-            if let Ok(mut session) = parse_file(&reload_path, format) {
-                if let Some(lim) = context_limit_override {
-                    session.context_limit = lim;
-                }
-                let _ = tx.send(session);
-            }
-        }
-    });
-
-    Ok((rx, watcher))
+    Ok(watcher)
 }

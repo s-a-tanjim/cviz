@@ -1,9 +1,11 @@
 use chrono::{DateTime, Utc};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::collections::hash_map::DefaultHasher;
 use std::fmt;
 use std::hash::{Hash, Hasher};
+use std::ops::Deref;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 /// Origin format / agent source of a parsed context session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -74,11 +76,13 @@ pub enum BlockCategory {
     ToolCall,
     ToolResult,
     Attachment,
+    /// Counted by the API but not in the transcript.
+    Unitemised,
     Other,
 }
 
 impl BlockCategory {
-    pub const ALL: [BlockCategory; 9] = [
+    pub const ALL: [BlockCategory; 10] = [
         BlockCategory::System,
         BlockCategory::ToolDefs,
         BlockCategory::User,
@@ -87,6 +91,7 @@ impl BlockCategory {
         BlockCategory::ToolCall,
         BlockCategory::ToolResult,
         BlockCategory::Attachment,
+        BlockCategory::Unitemised,
         BlockCategory::Other,
     ];
 
@@ -100,6 +105,7 @@ impl BlockCategory {
             Self::ToolCall => "Tool Calls",
             Self::ToolResult => "Tool Results",
             Self::Attachment => "Attachments",
+            Self::Unitemised => "Not Itemised",
             Self::Other => "Other",
         }
     }
@@ -114,6 +120,7 @@ impl BlockCategory {
             Self::ToolCall => "tool_calls",
             Self::ToolResult => "tool_results",
             Self::Attachment => "attachments",
+            Self::Unitemised => "unitemised",
             Self::Other => "other",
         }
     }
@@ -129,6 +136,7 @@ impl BlockCategory {
             Self::ToolCall => '+',
             Self::ToolResult => '█',
             Self::Attachment => '#',
+            Self::Unitemised => '?',
             Self::Other => '~',
         }
     }
@@ -144,6 +152,7 @@ impl BlockCategory {
             Self::ToolCall => (95, 215, 215),    // Cyan
             Self::ToolResult => (255, 110, 110), // Coral / Red
             Self::Attachment => (230, 215, 95),  // Gold
+            Self::Unitemised => (120, 128, 160), // Blue-grey
             Self::Other => (160, 165, 175),      // Slate
         }
     }
@@ -189,7 +198,7 @@ pub struct ContextBlock {
     pub tool_name: Option<String>,
     pub tool_call_id: Option<String>,
     pub file_path: Option<String>,
-    pub content: String,
+    pub content: Text,
     pub content_hash: u64,
     pub tokens: usize,
     pub chars: usize,
@@ -199,16 +208,73 @@ pub struct ContextBlock {
     pub is_error: bool,
 }
 
+/// `source_group` of blocks that stand for tokens a transcript does not contain.
+pub const INFERRED_GROUP: &str = "inferred_overhead";
+
+/// Shared, immutable text. A block is part of every later turn, so with a copy per turn a long
+/// session would take gigabytes.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Text(Arc<str>);
+
+impl Deref for Text {
+    type Target = str;
+    fn deref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl<T: Into<Arc<str>>> From<T> for Text {
+    fn from(text: T) -> Self {
+        Self(text.into())
+    }
+}
+
+impl PartialEq<str> for Text {
+    fn eq(&self, other: &str) -> bool {
+        **self == *other
+    }
+}
+
+impl PartialEq<&str> for Text {
+    fn eq(&self, other: &&str) -> bool {
+        **self == **other
+    }
+}
+
+impl fmt::Debug for Text {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Debug::fmt(&**self, f)
+    }
+}
+
+impl Serialize for Text {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self)
+    }
+}
+
+impl<'de> Deserialize<'de> for Text {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        String::deserialize(deserializer).map(Self::from)
+    }
+}
+
 impl ContextBlock {
+    /// Whether this stands for tokens that were counted but are not in the transcript. There is
+    /// nothing in it to look at or to trim.
+    pub fn is_inferred(&self) -> bool {
+        self.source_group.as_deref() == Some(INFERRED_GROUP)
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         category: BlockCategory,
         role: impl Into<String>,
         label: impl Into<String>,
-        content: impl Into<String>,
+        content: impl Into<Text>,
         tokens: usize,
     ) -> Self {
-        let content_str = content.into();
+        let content_str: Text = content.into();
         let chars = content_str.chars().count();
         let content_hash = hash_str(&content_str);
         let role_str = role.into();
@@ -234,14 +300,6 @@ impl ContextBlock {
             is_error: false,
         }
     }
-
-    pub fn chars_per_token(&self) -> f64 {
-        if self.tokens == 0 {
-            0.0
-        } else {
-            self.chars as f64 / self.tokens as f64
-        }
-    }
 }
 
 /// Snapshot of the full agent context window at a specific model turn.
@@ -258,6 +316,13 @@ pub struct Turn {
     pub delta_tokens: isize,
     pub compaction: Option<CompactionEvent>,
     pub raw_request_bytes: Option<usize>,
+    /// The blocks add up to far more than the API reported, so they were scaled down to its
+    /// figure: the total is right, their shares are a guess.
+    #[serde(default)]
+    pub approximate: bool,
+    /// Size of a neighbouring turn, to judge this one by if it has no usage of its own.
+    #[serde(skip)]
+    pub size_hint: Option<usize>,
 }
 
 impl Turn {
@@ -274,6 +339,8 @@ impl Turn {
             delta_tokens: 0,
             compaction: None,
             raw_request_bytes: None,
+            approximate: false,
+            size_hint: None,
         }
     }
 
@@ -348,9 +415,11 @@ pub fn hash_str(s: &str) -> u64 {
     hasher.finish()
 }
 
-/// Format token counts compactly (e.g. `142.4k`, `1.2M`, `840`).
+/// Format token counts compactly (e.g. `840`, `142.4k`, `1.20M`, `5.27B`).
 pub fn format_tokens(n: usize) -> String {
-    if n >= 1_000_000 {
+    if n >= 1_000_000_000 {
+        format!("{:.2}B", n as f64 / 1_000_000_000.0)
+    } else if n >= 1_000_000 {
         format!("{:.2}M", n as f64 / 1_000_000.0)
     } else if n >= 10_000 {
         format!("{:.1}k", n as f64 / 1_000.0)
@@ -374,7 +443,9 @@ pub fn format_delta(d: isize) -> String {
 
 /// Format byte sizes cleanly.
 pub fn format_bytes(b: u64) -> String {
-    if b >= 1_048_576 {
+    if b >= 1_073_741_824 {
+        format!("{:.1} GB", b as f64 / 1_073_741_824.0)
+    } else if b >= 1_048_576 {
         format!("{:.1} MB", b as f64 / 1_048_576.0)
     } else if b >= 1_024 {
         format!("{:.1} KB", b as f64 / 1_024.0)
@@ -397,5 +468,24 @@ pub fn truncate_str(s: &str, max_chars: usize) -> String {
     } else {
         let prefix: String = single_line.chars().take(max_chars - 1).collect();
         format!("{prefix}…")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn token_units() {
+        let cases = [
+            (999, "999"),
+            (1_500, "1.50k"),
+            (142_400, "142.4k"),
+            (5_270_000, "5.27M"),
+            (5_274_400_000, "5.27B"),
+        ];
+        for (n, want) in cases {
+            assert_eq!(format_tokens(n), want);
+        }
     }
 }

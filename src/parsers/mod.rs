@@ -2,9 +2,11 @@ pub mod anthropic;
 pub mod claude_code;
 pub mod codex;
 pub mod discovery;
+mod gaps;
 pub mod gemini;
 pub mod openai;
 pub mod opencode;
+pub mod prompt;
 
 use crate::analysis::finalize_session;
 use crate::model::{BlockCategory, ContextBlock, Session, truncate_str};
@@ -360,16 +362,21 @@ pub(crate) fn value_to_text(v: &Value) -> String {
     }
 }
 
+/// The first thing the user typed, without the wrappers agents put around it.
 pub(crate) fn infer_title_from_blocks(blocks: &[ContextBlock], fallback: &str) -> String {
-    for b in blocks {
-        if b.category == BlockCategory::User {
-            let trimmed = b.content.trim();
-            if !trimmed.is_empty() {
-                return truncate_str(trimmed, 64);
-            }
-        }
-    }
-    fallback.to_string()
+    let user = || {
+        blocks
+            .iter()
+            .filter(|b| b.category == BlockCategory::User)
+            .map(|b| &*b.content)
+    };
+    user()
+        .find_map(prompt::clean_prompt)
+        .or_else(|| user().find_map(prompt::command_line))
+        .map_or_else(
+            || fallback.to_string(),
+            |t| truncate_str(&t, prompt::TITLE_CHARS),
+        )
 }
 
 pub(crate) fn parse_rfc3339(s: &str) -> Option<chrono::DateTime<chrono::Utc>> {

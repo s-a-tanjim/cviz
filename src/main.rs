@@ -1,28 +1,29 @@
 mod analysis;
 mod cli_render;
 mod demo;
+mod history;
 mod model;
 mod parsers;
 mod proxy;
 mod proxy_edits;
 mod tokenizer;
 mod tui;
+mod usage;
 mod watcher;
 
 use crate::analysis::{build_timeline, build_token_tree, compute_budget, diff_turns, lint_session};
 use crate::cli_render::{
     RenderOpts, render_diff, render_inspect, render_lint, render_sessions, render_summary,
-    render_timeline, render_tree,
+    render_timeline, render_tree, render_usage,
 };
 use crate::demo::build_demo_session;
 use crate::model::{BlockCategory, Session};
 use crate::parsers::discovery::discover_local_sessions;
 use crate::parsers::{InputFormat, parse_bytes, parse_file};
 use crate::proxy::{ProxyConfig, UpstreamMode, default_capture_file_path, spawn_proxy};
-use crate::watcher::spawn_file_watcher;
 use anyhow::{Context, Result, bail};
 use clap::{Args, Parser, Subcommand, ValueEnum};
-use std::io::{IsTerminal, Read};
+use std::io::{IsTerminal, Read, Write};
 use std::net::SocketAddr;
 use std::path::PathBuf;
 
@@ -35,7 +36,7 @@ use std::path::PathBuf;
                   Supports Claude Code, Codex CLI, Gemini CLI, Antigravity, OpenCode, raw Anthropic/OpenAI/Gemini API JSON, and a live transparent HTTP proxy."
 )]
 struct Cli {
-    /// Path to a context JSON/JSONL file, `-` for stdin, or omit to open interactive picker / demo
+    /// Path to a context JSON/JSONL file, `-` for stdin, or omit to start on the Home screen
     #[arg(value_name = "INPUT")]
     input: Option<PathBuf>,
 
@@ -62,6 +63,10 @@ struct Cli {
     /// Disable ANSI terminal colors
     #[arg(long, global = true)]
     no_color: bool,
+
+    /// Layout of the interactive TUI [env: CVIZ_UI] [default: next]
+    #[arg(long, value_enum, global = true)]
+    ui: Option<tui::Ui>,
 
     #[command(subcommand)]
     command: Option<Commands>,
@@ -157,6 +162,19 @@ enum Commands {
         #[arg(short = 'n', long, default_value_t = 25)]
         max: usize,
     },
+
+    /// Show token usage and estimated cost across all local agent sessions
+    Usage {
+        /// Only count the last N calendar days (0 = all time)
+        #[arg(long, default_value_t = 30)]
+        days: u32,
+        /// Count all recorded history (same as `--days 0`)
+        #[arg(long, conflicts_with = "days")]
+        all_time: bool,
+        /// Only count the current directory's project
+        #[arg(long)]
+        here: bool,
+    },
 }
 
 #[derive(Args, Debug, Clone)]
@@ -176,6 +194,7 @@ enum CategoryArg {
     ToolCall,
     ToolResult,
     Attachment,
+    Unitemised,
     Other,
 }
 
@@ -190,8 +209,19 @@ impl From<CategoryArg> for BlockCategory {
             CategoryArg::ToolCall => BlockCategory::ToolCall,
             CategoryArg::ToolResult => BlockCategory::ToolResult,
             CategoryArg::Attachment => BlockCategory::Attachment,
+            CategoryArg::Unitemised => BlockCategory::Unitemised,
             CategoryArg::Other => BlockCategory::Other,
         }
+    }
+}
+
+/// The flag wins over the environment.
+fn choose_ui(flag: Option<tui::Ui>, env: Option<String>) -> Result<tui::Ui> {
+    match (flag, env.as_deref()) {
+        (Some(ui), _) => Ok(ui),
+        (None, None | Some("")) => Ok(tui::Ui::default()),
+        (None, Some(name)) => tui::Ui::from_str(name, true)
+            .map_err(|_| anyhow::anyhow!("CVIZ_UI must be `classic` or `next`, not `{name}`")),
     }
 }
 
@@ -199,14 +229,36 @@ impl From<CategoryArg> for BlockCategory {
 async fn main() -> Result<()> {
     let cli = Cli::parse();
     let opts = RenderOpts::detect(cli.no_color);
+    let load_options = tui::LoadOptions {
+        limit: cli.limit,
+        turn: cli.turn,
+        format: cli.format,
+    };
 
     match cli.command {
         Some(Commands::Sessions { max }) => {
             let discovered = discover_local_sessions(max);
             if cli.json {
-                println!("{}", serde_json::to_string_pretty(&discovered)?);
+                print_json(&discovered)?;
             } else {
-                print!("{}", render_sessions(&discovered, opts));
+                print_out(&render_sessions(&discovered, opts))?;
+            }
+            return Ok(());
+        }
+
+        Some(Commands::Usage {
+            days,
+            all_time,
+            here,
+        }) => {
+            if cli.demo {
+                bail!("`usage` counts your own sessions; there is no demo data for it");
+            }
+            let stats = usage_stats(if all_time { 0 } else { days }, here)?;
+            if cli.json {
+                print_json(&stats)?;
+            } else {
+                print_out(&render_usage(&stats, opts))?;
             }
             return Ok(());
         }
@@ -234,14 +286,14 @@ async fn main() -> Result<()> {
             let initial = rx.borrow().clone();
 
             if launch_tui {
-                tui::run_tui(
-                    initial,
-                    Some(rx),
-                    Some(bound.to_string()),
-                    None,
-                    false,
+                tui::run_tui(tui::Launch {
+                    session: Some(initial),
+                    live: Some((rx, bound.to_string())),
+                    ui: choose_ui(cli.ui, std::env::var("CVIZ_UI").ok())?,
+                    options: load_options,
                     edits,
-                )
+                    ..Default::default()
+                })
                 .await?;
             } else {
                 eprintln!("cviz proxy listening on http://{bound}");
@@ -262,13 +314,14 @@ async fn main() -> Result<()> {
             if let Some(lim) = cli.limit {
                 initial.context_limit = lim;
             }
-            let (rx, _watcher) =
-                spawn_file_watcher(file.clone(), cli.format, cli.limit, initial.clone())?;
-            let label = format!(
-                "WATCH {}",
-                file.file_name().and_then(|n| n.to_str()).unwrap_or("file")
-            );
-            tui::run_tui(initial, Some(rx), Some(label), cli.turn, false, None).await?;
+            tui::run_tui(tui::Launch {
+                session: Some(initial),
+                watch: true,
+                ui: choose_ui(cli.ui, std::env::var("CVIZ_UI").ok())?,
+                options: load_options,
+                ..Default::default()
+            })
+            .await?;
             return Ok(());
         }
 
@@ -278,9 +331,9 @@ async fn main() -> Result<()> {
             let turn = select_turn(&session, cli.turn)?;
             if cli.json {
                 let budget = compute_budget(&session, turn);
-                println!("{}", serde_json::to_string_pretty(&budget)?);
+                print_json(&budget)?;
             } else {
-                print!("{}", render_summary(&session, turn, opts));
+                print_out(&render_summary(&session, turn, opts))?;
             }
         }
 
@@ -294,9 +347,9 @@ async fn main() -> Result<()> {
             let turn = select_turn(&session, cli.turn)?;
             if cli.json {
                 let tree = build_token_tree(&session, turn);
-                println!("{}", serde_json::to_string_pretty(&tree)?);
+                print_json(&tree)?;
             } else {
-                print!("{}", render_tree(&session, turn, depth, min_tokens, opts));
+                print_out(&render_tree(&session, turn, depth, min_tokens, opts))?;
             }
         }
 
@@ -305,9 +358,9 @@ async fn main() -> Result<()> {
                 resolve_session(src.input.or(cli.input), cli.demo, cli.format, cli.limit)?;
             if cli.json {
                 let tl = build_timeline(&session);
-                println!("{}", serde_json::to_string_pretty(&tl)?);
+                print_json(&tl)?;
             } else {
-                print!("{}", render_timeline(&session, opts));
+                print_out(&render_timeline(&session, opts))?;
             }
         }
 
@@ -323,21 +376,18 @@ async fn main() -> Result<()> {
                 resolve_session(src.input.or(cli.input), cli.demo, cli.format, cli.limit)?;
             let turn = select_turn(&session, cli.turn)?;
             if cli.json {
-                println!("{}", serde_json::to_string_pretty(&turn.blocks)?);
+                print_json(&turn.blocks)?;
             } else {
-                print!(
-                    "{}",
-                    render_inspect(
-                        &session,
-                        turn,
-                        category.map(Into::into),
-                        search.as_deref(),
-                        min_tokens,
-                        sort_size,
-                        preview,
-                        opts,
-                    )
-                );
+                print_out(&render_inspect(
+                    &session,
+                    turn,
+                    category.map(Into::into),
+                    search.as_deref(),
+                    min_tokens,
+                    sort_size,
+                    preview,
+                    opts,
+                ))?;
             }
         }
 
@@ -347,9 +397,9 @@ async fn main() -> Result<()> {
             let turn = select_turn(&session, cli.turn)?;
             if cli.json {
                 let rep = lint_session(&session, turn);
-                println!("{}", serde_json::to_string_pretty(&rep)?);
+                print_json(&rep)?;
             } else {
-                print!("{}", render_lint(&session, turn, opts));
+                print_out(&render_lint(&session, turn, opts))?;
             }
         }
 
@@ -366,21 +416,25 @@ async fn main() -> Result<()> {
             })?;
             if cli.json {
                 let d = diff_turns(from_turn, to_turn);
-                println!("{}", serde_json::to_string_pretty(&d)?);
+                print_json(&d)?;
             } else {
-                print!("{}", render_diff(from_turn, to_turn, opts));
+                print_out(&render_diff(from_turn, to_turn, opts))?;
             }
         }
 
         Some(Commands::Tui(src)) => {
             let input_opt = src.input.or(cli.input);
-            let open_picker = input_opt.is_none() && !cli.demo && std::io::stdin().is_terminal();
-            let session = if open_picker {
-                build_demo_session()
-            } else {
-                resolve_session(input_opt, cli.demo, cli.format, cli.limit)?
-            };
-            tui::run_tui(session, None, None, cli.turn, open_picker, None).await?;
+            let has_input = input_opt.is_some() || cli.demo || !std::io::stdin().is_terminal();
+            let session = has_input
+                .then(|| resolve_session(input_opt, cli.demo, cli.format, cli.limit))
+                .transpose()?;
+            tui::run_tui(tui::Launch {
+                session,
+                ui: choose_ui(cli.ui, std::env::var("CVIZ_UI").ok())?,
+                options: load_options,
+                ..Default::default()
+            })
+            .await?;
         }
 
         None => {
@@ -394,23 +448,74 @@ async fn main() -> Result<()> {
                 let session = resolve_session(cli.input, cli.demo, cli.format, cli.limit)?;
                 let turn = select_turn(&session, cli.turn)?;
                 if cli.json {
-                    println!("{}", serde_json::to_string_pretty(&session)?);
+                    print_json(&session)?;
                 } else {
-                    print!("{}", render_summary(&session, turn, opts));
+                    print_out(&render_summary(&session, turn, opts))?;
                 }
-            } else if cli.input.is_some() || cli.demo || stdin_piped {
-                let session = resolve_session(cli.input, cli.demo, cli.format, cli.limit)?;
-                tui::run_tui(session, None, None, cli.turn, false, None).await?;
             } else {
-                // Interactive with no args: open TUI with session picker if local sessions exist, else demo
-                let discovered = discover_local_sessions(1);
-                let session = build_demo_session();
-                tui::run_tui(session, None, None, cli.turn, !discovered.is_empty(), None).await?;
+                // Without any input, start on Home.
+                let has_input = cli.input.is_some() || cli.demo || stdin_piped;
+                let session = has_input
+                    .then(|| resolve_session(cli.input, cli.demo, cli.format, cli.limit))
+                    .transpose()?;
+                tui::run_tui(tui::Launch {
+                    session,
+                    ui: choose_ui(cli.ui, std::env::var("CVIZ_UI").ok())?,
+                    options: load_options,
+                    ..Default::default()
+                })
+                .await?;
             }
         }
     }
 
     Ok(())
+}
+
+/// Write to stdout. A reader that has seen enough, like `head`, ends the program quietly.
+fn print_out(text: &str) -> Result<()> {
+    let mut out = std::io::stdout().lock();
+    match out.write_all(text.as_bytes()).and_then(|()| out.flush()) {
+        Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => std::process::exit(0),
+        result => result.context("cannot write to stdout"),
+    }
+}
+
+fn print_json(value: &impl serde::Serialize) -> Result<()> {
+    print_out(&(serde_json::to_string_pretty(value)? + "\n"))
+}
+
+/// Refresh the usage index (progress on stderr) and aggregate it.
+fn usage_stats(days: u32, here: bool) -> Result<usage::stats::UsageStats> {
+    use usage::stats::{DateRange, Scope, StatsFilter, aggregate};
+
+    let roots = usage::roots::SessionRoots::detect().context("cannot find the home directory")?;
+    let show_progress = std::io::stderr().is_terminal();
+    let sessions = usage::index::build_index(&roots, usage::index::cache_file(), |done, total| {
+        if show_progress {
+            eprint!("\r\x1b[2KScanning sessions {done}/{total}");
+        }
+    });
+    if show_progress {
+        eprint!("\r\x1b[2K");
+    }
+
+    let scope = if here {
+        let cwd = std::env::current_dir().context("cannot read the current directory")?;
+        Scope::Project(usage::project::project_for_dir(
+            &sessions,
+            &cwd,
+            &roots.home,
+        ))
+    } else {
+        Scope::All
+    };
+    let range = match days {
+        0 => DateRange::AllTime,
+        n => DateRange::LastDays(n),
+    };
+    let today = chrono::Local::now().date_naive();
+    Ok(aggregate(&sessions, &StatsFilter { scope, range }, today))
 }
 
 fn resolve_session(
@@ -643,7 +748,7 @@ mod tests {
         let sess = build_demo_session();
         let mut app = App::new(sess, Some("127.0.0.1:8787".to_string()), Some(4));
 
-        for (w, h) in [(120, 36), (80, 24), (160, 48)] {
+        for (w, h) in [(120, 36), (80, 24), (160, 48), (200, 60), (20, 6), (3, 2)] {
             let backend = TestBackend::new(w, h);
             let mut terminal = Terminal::new(backend).unwrap();
 
@@ -658,11 +763,17 @@ mod tests {
                 .draw(|f| crate::tui::ui::draw(f, &mut app))
                 .unwrap();
             app.show_help = false;
-            app.show_session_picker = true;
+            app.start_loading("/no/such/file".into(), "a session");
             terminal
                 .draw(|f| crate::tui::ui::draw(f, &mut app))
                 .unwrap();
-            app.show_session_picker = false;
+            app.loading = None;
+            app.tab = ActiveTab::Inspector;
+            app.open_filter_picker();
+            terminal
+                .draw(|f| crate::tui::ui::draw(f, &mut app))
+                .unwrap();
+            app.filter_picker = None;
         }
     }
 
@@ -711,7 +822,9 @@ mod tests {
             s
         };
 
-        let sess = build_demo_session();
+        let mut sess = build_demo_session();
+        // Give the preview something to scroll
+        sess.turns[3].blocks[2].content = "line\n".repeat(200).into();
         let mut app = App::new(sess, Some("127.0.0.1:8787".to_string()), Some(4));
         let mut terminal = Terminal::new(TestBackend::new(130, 38)).unwrap();
 
@@ -734,7 +847,7 @@ mod tests {
                 .unwrap();
         }
 
-        // Verify turn ◀ / ▶ buttons in top bar
+        // Verify the turn stepper in top bar
         let prev_btn = find_btn(&app, ClickAction::PrevTurn);
         let next_btn = find_btn(&app, ClickAction::NextTurn);
         assert_eq!(app.active_turn_idx, 3);
@@ -752,8 +865,8 @@ mod tests {
         let waffle_btn = find_btn(&app, ClickAction::OverviewToggleWaffle);
         let rendered_waffle = read_rect_text(&terminal, waffle_btn);
         assert!(
-            rendered_waffle.starts_with('[') && rendered_waffle.ends_with(']'),
-            "expected border button '[...]' at {waffle_btn:?}, got {rendered_waffle:?}"
+            rendered_waffle.trim() == "w waffle",
+            "expected 'w waffle' at {waffle_btn:?}, got {rendered_waffle:?}"
         );
         assert!(app.overview_show_waffle);
         handle_mouse(&mut app, click(waffle_btn.x + 1, waffle_btn.y));
@@ -776,17 +889,14 @@ mod tests {
             .draw(|f| crate::tui::ui::draw(f, &mut app))
             .unwrap();
         let heavy_rect = app.hit_map.overview_heavy_list.unwrap();
-        let expected_blk = app.overview_blocks()[1].index;
+        let expected_blk = app.overview_order()[1];
         handle_mouse(&mut app, click(heavy_rect.x + 4, heavy_rect.y + 1));
         assert_eq!(app.overview_focus, OverviewFocus::HeavyHitters);
         assert_eq!(app.overview_heavy_selected, 1);
         assert_eq!(app.tab, ActiveTab::Overview);
         handle_mouse(&mut app, click(heavy_rect.x + 4, heavy_rect.y + 1));
         assert_eq!(app.tab, ActiveTab::Inspector);
-        assert_eq!(
-            app.filtered_inspector_blocks()[app.inspector_selected].index,
-            expected_blk
-        );
+        assert_eq!(app.selected_block(), Some(expected_blk));
 
         // Overview: double-click on Category row filters Inspector by that category
         app.tab = ActiveTab::Overview;
@@ -795,7 +905,7 @@ mod tests {
             .draw(|f| crate::tui::ui::draw(f, &mut app))
             .unwrap();
         let cat_rect = app.hit_map.overview_cat_list.unwrap();
-        let first_cat = app.current_budget().unwrap().categories[0].category;
+        let first_cat = app.budget().unwrap().categories[0].category;
         handle_mouse(&mut app, click(cat_rect.x + 2, cat_rect.y));
         assert_eq!(app.overview_focus, OverviewFocus::Categories);
         handle_mouse(&mut app, click(cat_rect.x + 2, cat_rect.y));
@@ -809,15 +919,29 @@ mod tests {
         terminal
             .draw(|f| crate::tui::ui::draw(f, &mut app))
             .unwrap();
-        let filter_btn = find_btn(&app, ClickAction::InspectorCycleFilter);
+        let filter_btn = find_btn(&app, ClickAction::InspectorOpenFilter);
         let rendered_filter = read_rect_text(&terminal, filter_btn);
         assert!(
-            rendered_filter.starts_with("[f:"),
-            "expected '[f:...' at {filter_btn:?}, got {rendered_filter:?}"
+            rendered_filter.trim().starts_with("f "),
+            "expected 'f ...' at {filter_btn:?}, got {rendered_filter:?}"
         );
-        let prev_filter = app.inspector_filter;
         handle_mouse(&mut app, click(filter_btn.x + 1, filter_btn.y));
-        assert_ne!(app.inspector_filter, prev_filter);
+        assert!(app.filter_picker.is_some());
+        terminal
+            .draw(|f| crate::tui::ui::draw(f, &mut app))
+            .unwrap();
+        // One click on a row of the popup applies that filter
+        let filter_list = app.hit_map.filter_list.unwrap();
+        let errors_row = InspectorFilter::ALL
+            .iter()
+            .position(|f| *f == InspectorFilter::Errors)
+            .unwrap() as u16;
+        handle_mouse(
+            &mut app,
+            click(filter_list.x + 2, filter_list.y + errors_row),
+        );
+        assert_eq!(app.inspector_filter, InspectorFilter::Errors);
+        assert!(app.filter_picker.is_none());
 
         let sort_btn = find_btn(&app, ClickAction::InspectorToggleSort);
         let was_sort_size = app.inspector_sort_by_size;
@@ -831,15 +955,15 @@ mod tests {
 
         let insp_list = app.hit_map.inspector_list.unwrap();
         let insp_preview = app.hit_map.inspector_preview.unwrap();
-        // Account for optional cache prefix boundary divider row in chronological view
+        // Rows below the optional cache boundary divider are drawn one line lower
         let target_block = 2usize;
-        let visual_offset = match app.hit_map.inspector_boundary_visual_row {
-            Some(b_row) if target_block >= b_row => target_block + 1,
-            _ => target_block,
-        };
+        let view = app.inspector_view();
         handle_mouse(
             &mut app,
-            click(insp_list.x + 3, insp_list.y + visual_offset as u16),
+            click(
+                insp_list.x + 3,
+                insp_list.y + view.visual_row(target_block) as u16,
+            ),
         );
         assert_eq!(app.inspector_selected, target_block);
         handle_mouse(
@@ -849,7 +973,7 @@ mod tests {
         assert_eq!(app.inspector_scroll, 3);
         assert_eq!(app.inspector_selected, target_block); // preview scroll did not move block selection!
 
-        // Lint & Diff: click Diff pane focuses Diff and clicks base turn ◀
+        // Lint & Diff: click Diff pane focuses Diff and clicks the earlier baseline
         app.tab = ActiveTab::LintDiff;
         terminal
             .draw(|f| crate::tui::ui::draw(f, &mut app))
@@ -873,16 +997,14 @@ mod tests {
         handle_mouse(&mut app, click(0, 0));
         assert!(!app.show_help);
 
-        // Session picker opens on session pill click and closes on [✕] button click
-        let sess_btn = find_btn(&app, ClickAction::OpenSessions);
-        handle_mouse(&mut app, click(sess_btn.x + 2, sess_btn.y));
-        assert!(app.show_session_picker);
+        // Popups close on their button too
+        app.toggle_help();
         terminal
             .draw(|f| crate::tui::ui::draw(f, &mut app))
             .unwrap();
         let close_btn = find_btn(&app, ClickAction::CloseModal);
         handle_mouse(&mut app, click(close_btn.x + 1, close_btn.y));
-        assert!(!app.show_session_picker);
+        assert!(!app.show_help);
     }
 
     #[tokio::test]

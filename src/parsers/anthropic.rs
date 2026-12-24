@@ -253,7 +253,9 @@ pub(crate) fn extract_anthropic_message_blocks(
                             .map(|d| format!(": {d}"))
                             .unwrap_or_default();
                         let err_suffix = if is_error { " [error]" } else { "" };
-                        let tokens = count_tokens(&result_text, model).max(1);
+                        let images = count_images(part.get("content"));
+                        let tokens =
+                            count_tokens(&result_text, model).max(1) + images * IMAGE_TOKENS;
                         let mut b = ContextBlock::new(
                             BlockCategory::ToolResult,
                             "tool",
@@ -281,7 +283,7 @@ pub(crate) fn extract_anthropic_message_blocks(
                             .unwrap_or(0);
                         // Rough standard image/document token budget estimate
                         let est_tokens = if ptype == "image" {
-                            1_600
+                            IMAGE_TOKENS
                         } else {
                             (raw_len / 6).clamp(500, 12_000)
                         };
@@ -327,6 +329,19 @@ pub(crate) fn extract_anthropic_message_blocks(
     }
 }
 
+/// Rough cost of one image, which is billed by its dimensions rather than its bytes.
+pub(crate) const IMAGE_TOKENS: usize = 1_600;
+
+fn is_image(part: &Value) -> bool {
+    part.get("type").and_then(Value::as_str) == Some("image")
+}
+
+fn count_images(content: Option<&Value>) -> usize {
+    content
+        .and_then(Value::as_array)
+        .map_or(0, |parts| parts.iter().filter(|p| is_image(p)).count())
+}
+
 pub(crate) fn extract_tool_result_text(v: Option<&Value>) -> String {
     match v {
         None | Some(Value::Null) => String::new(),
@@ -336,6 +351,13 @@ pub(crate) fn extract_tool_result_text(v: Option<&Value>) -> String {
             .map(|item| {
                 if let Some(t) = item.get("text").and_then(|x| x.as_str()) {
                     t.to_string()
+                } else if is_image(item) {
+                    // The base64 data is not text the model reads, and can be megabytes long.
+                    let media = item
+                        .pointer("/source/media_type")
+                        .and_then(Value::as_str)
+                        .unwrap_or("unknown type");
+                    format!("[image: {media}]")
                 } else {
                     value_to_text(item)
                 }
