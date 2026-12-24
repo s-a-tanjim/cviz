@@ -1,4 +1,4 @@
-//! Mouse input of the `next` layout.
+//! Mouse input.
 
 use super::{Page, Tab};
 use crate::tui::app::{App, Motion, rect_contains};
@@ -180,7 +180,7 @@ fn scroll(app: &mut App, at: (u16, u16), direction: isize) {
     }
     let one = Motion::By(direction);
     if app.filter_picker.is_some() {
-        app.navigate(one);
+        app.move_filter(one);
         return;
     }
     match app.page() {

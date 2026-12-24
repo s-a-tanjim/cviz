@@ -1,7 +1,7 @@
-//! The `next` layout: from the sessions into one session into one block. Enter goes in, Esc
+//! The layout: from the sessions into one session into one block. Enter goes in, Esc
 //! goes back, and everything is shown in exactly one place.
 //!
-//! Only state, keys and drawing of this layout live here. Loading, following, the library,
+//! Only state, keys and drawing of the screens live here. Loading, following, the library,
 //! derived data and the editor are those of [`App`].
 
 mod bars;
@@ -19,7 +19,6 @@ mod tests;
 mod turns_view;
 mod usage_view;
 
-use crate::tui::Ui;
 use crate::tui::app::{App, Motion, Place};
 use crate::tui::derived::{Memo, Rev};
 use crate::tui::input::LineInput;
@@ -99,6 +98,8 @@ pub enum Click {
 pub struct Areas {
     /// The list that j and k move through.
     pub list: Option<Rect>,
+    /// What the filter popup opens over.
+    pub filter_anchor: Option<Rect>,
     pub projects: Option<Rect>,
     pub models: Option<Rect>,
     /// Issues differ in height, so each has its own area.
@@ -167,13 +168,6 @@ impl Next {
         self.in_changes = false;
         self.jumps.clear();
     }
-}
-
-/// Switch a fresh app to this layout.
-pub fn enable(app: &mut App) {
-    app.ui = Ui::Next;
-    app.inspector_grouped = true;
-    app.inspector_sort_by_size = true;
 }
 
 pub fn draw(f: &mut Frame, app: &mut App) {

@@ -1,10 +1,8 @@
 //! What the top and bottom bars are made of.
 
 use super::spans_width;
-use crate::tui::Ui;
 use crate::tui::app::{App, ClickAction, Place, StatusKind};
 use crate::tui::next::clip_words;
-use crate::tui::text::clip;
 use crate::tui::theme::{
     BG_BAR, ERROR, KEY, TEXT_DIM, TEXT_MAIN, TEXT_MUTED, TEXT_TITLE, button_spans,
 };
@@ -65,13 +63,6 @@ impl Item {
         Self { rank, ..self }
     }
 
-    /// Keep only the key.
-    pub fn shorten(&mut self) {
-        if self.key.is_some() {
-            self.label.clear();
-        }
-    }
-
     pub fn spans(&self, hovered: bool) -> Vec<Span<'static>> {
         if self.action.is_none() {
             return vec![Span::styled(
@@ -120,9 +111,9 @@ pub fn overlay_hints(app: &App) -> Option<Hints> {
         &[("Esc", "cancel"), ("q", "quit")]
     } else if app.show_help {
         &[("j/k", "scroll"), ("Esc", "close")]
-    } else if app.filter_picker.is_some() || app.browser.agent_picker.is_some() {
+    } else if app.filter_picker.is_some() {
         &[("j/k", "move"), ("Enter", "apply"), ("Esc", "close")]
-    } else if app.search_input_active || app.browser.typing {
+    } else if app.search_input_active {
         &[
             ("↑↓", "select"),
             ("Enter", "keep"),
@@ -201,11 +192,7 @@ pub fn footer_status(app: &App, room: usize) -> (Vec<Span<'static>>, Option<Clic
     let dim = Style::default().fg(TEXT_DIM);
     let say = |text: &str, style| {
         let room = room.saturating_sub(2);
-        let text = match app.ui {
-            Ui::Next => clip_words(text, room),
-            Ui::Classic => clip(text, room),
-        };
-        let text = format!(" {text} ");
+        let text = format!(" {} ", clip_words(text, room));
         (vec![Span::styled(text, style)], None)
     };
     if let Some(status) = &app.status {
@@ -228,11 +215,9 @@ pub fn footer_status(app: &App, room: usize) -> (Vec<Span<'static>>, Option<Clic
             return say(text, Style::default().fg(ERROR));
         }
         if app.has_unseen_changes() {
-            // `next` keeps `r` for the time range.
-            let key = if app.ui == Ui::Next { "R" } else { "r" };
             let spans = vec![
                 Span::styled(" changed on disk ", dim),
-                Span::styled(key, Style::default().fg(KEY).add_modifier(Modifier::BOLD)),
+                Span::styled("R", Style::default().fg(KEY).add_modifier(Modifier::BOLD)),
                 Span::styled(" reload ", dim),
             ];
             return (spans, Some(ClickAction::Reload));

@@ -11,7 +11,6 @@ pub const BG_SELECTED: Color = Color::Rgb(40, 52, 78);
 pub const BG_HOVER: Color = Color::Rgb(34, 46, 68);
 pub const BG_ACTIVE_PILL: Color = Color::Rgb(44, 62, 92);
 pub const BG_SELECTED_DIM: Color = Color::Rgb(24, 30, 43); // selection in an unfocused panel
-const BG_GRAPH_CURSOR: Color = Color::Rgb(38, 48, 70);
 
 // Every panel has the dim border; the focused one is the exception.
 pub const BORDER_DIM: Color = Color::Rgb(52, 60, 78);
@@ -37,12 +36,6 @@ pub const KEY: Color = Color::Rgb(248, 198, 82);
 pub const BG_MATCH: Color = Color::Rgb(74, 60, 22);
 pub const MATCH_FG: Color = Color::Rgb(255, 226, 150);
 pub const MATCH_CURRENT: Color = KEY;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BrailleDirection {
-    Up,
-    Down,
-}
 
 pub fn cat_color(cat: BlockCategory) -> Color {
     let (r, g, b) = cat.rgb();
@@ -157,109 +150,4 @@ pub fn meter_spans(ratio: f64, width: usize, color: Color) -> Vec<Span<'static>>
         ));
     }
     spans
-}
-
-/// Map a character column offset inside a Braille graph to the corresponding turn index.
-pub fn graph_col_to_turn_idx(rel_col: u16, width: u16, turn_count: usize) -> usize {
-    if turn_count <= 1 || width <= 1 {
-        return 0;
-    }
-    let ratio = (rel_col as f64 / (width - 1) as f64).clamp(0.0, 1.0);
-    (ratio * (turn_count - 1) as f64).round() as usize
-}
-
-/// Map a turn index to its character column inside a Braille graph.
-pub fn turn_idx_to_graph_col(turn_idx: usize, turn_count: usize, width: usize) -> Option<usize> {
-    if turn_count == 0 || width == 0 {
-        return None;
-    }
-    if turn_count == 1 || width == 1 {
-        return Some(width.saturating_sub(1));
-    }
-    let ratio = (turn_idx as f64 / (turn_count - 1) as f64).clamp(0.0, 1.0);
-    Some((ratio * (width - 1) as f64).round() as usize)
-}
-
-fn sample_series(values: &[f64], px: usize, px_w: usize) -> f64 {
-    if values.is_empty() {
-        return 0.0;
-    }
-    if values.len() == 1 || px_w <= 1 {
-        return values[0].clamp(0.0, 1.0);
-    }
-    let pos = (px as f64 / (px_w - 1) as f64) * (values.len() - 1) as f64;
-    let lo = (pos.floor() as usize).min(values.len() - 1);
-    let hi = (lo + 1).min(values.len() - 1);
-    let frac = pos - lo as f64;
-    (values[lo] * (1.0 - frac) + values[hi] * frac).clamp(0.0, 1.0)
-}
-
-/// Render a high-resolution 2×4 Unicode Braille area graph. `color` gets the level a row stands
-/// for, `0.0..=1.0`.
-pub fn render_braille_graph(
-    values: &[f64],
-    width: usize,
-    height: usize,
-    direction: BrailleDirection,
-    color: impl Fn(f64) -> Color,
-    active_col: Option<usize>,
-) -> Vec<Line<'static>> {
-    if width == 0 || height == 0 {
-        return Vec::new();
-    }
-    let px_w = width * 2;
-    let px_h = height * 4;
-
-    // Standard Unicode Braille bit layout: [dx][dy] where dx in 0..2, dy in 0..4 (top to bottom)
-    const DOTS: [[u8; 4]; 2] = [[0x01, 0x02, 0x04, 0x40], [0x08, 0x10, 0x20, 0x80]];
-
-    let heights: Vec<usize> = (0..px_w)
-        .map(|px| {
-            let v = sample_series(values, px, px_w);
-            let h = (v * px_h as f64).round() as usize;
-            if v > 0.005 { h.clamp(1, px_h) } else { 0 }
-        })
-        .collect();
-
-    let inverted = direction == BrailleDirection::Down;
-    let mut lines = Vec::with_capacity(height);
-    for row in 0..height {
-        let distance = (row as f64 + 0.5) / height as f64;
-        let row_color = color(if inverted { distance } else { 1.0 - distance });
-
-        let mut spans = Vec::with_capacity(width);
-        for col in 0..width {
-            let mut mask = 0u8;
-            for dx in 0..2 {
-                let fill = heights[col * 2 + dx];
-                for (dy, &dot_bit) in DOTS[dx].iter().enumerate() {
-                    let py = row * 4 + dy;
-                    let on = if !inverted {
-                        (px_h - 1 - py) < fill
-                    } else {
-                        py < fill
-                    };
-                    if on {
-                        mask |= dot_bit;
-                    }
-                }
-            }
-            let ch = char::from_u32(0x2800 + mask as u32).unwrap_or(' ');
-            let is_active = active_col == Some(col);
-            let mut style = if mask == 0 {
-                Style::default().fg(TEXT_MUTED)
-            } else {
-                Style::default().fg(row_color)
-            };
-            if is_active {
-                style = style.bg(BG_GRAPH_CURSOR);
-                if mask != 0 {
-                    style = style.add_modifier(Modifier::BOLD);
-                }
-            }
-            spans.push(Span::styled(ch.to_string(), style));
-        }
-        lines.push(Line::from(spans));
-    }
-    lines
 }

@@ -1,13 +1,12 @@
 //! Building blocks shared by all views of either layout.
 
 pub mod bars;
-pub mod growth;
 pub mod overlays;
 pub mod preview;
 pub mod session;
 pub mod usage;
 
-use crate::analysis::{APPROXIMATE, BudgetStats, build_waffle_grid};
+use crate::analysis::{BudgetStats, build_waffle_grid};
 use crate::model::{BlockCategory, SourceKind, Turn};
 use crate::tui::app::{App, ClickAction};
 use crate::tui::input::LineInput;
@@ -60,16 +59,6 @@ impl BorderControl {
     ) -> Self {
         Self {
             key: Some(key),
-            label: label.into(),
-            active,
-            action: Some(action),
-        }
-    }
-
-    /// One choice of a group whose first member carries the key.
-    pub fn choice(label: impl Into<String>, active: bool, action: ClickAction) -> Self {
-        Self {
-            key: None,
             label: label.into(),
             active,
             action: Some(action),
@@ -258,22 +247,6 @@ pub fn agent_name(source: SourceKind) -> &'static str {
     }
 }
 
-/// Say on the lower border of `block` when the figures in it are a scaled estimate.
-pub fn note_approximate(block: Block<'static>, approximate: bool, width: u16) -> Block<'static> {
-    if !approximate {
-        return block;
-    }
-    let note = if APPROXIMATE.len() + 4 <= width as usize {
-        APPROXIMATE.trim_end_matches('.')
-    } else {
-        "Total reported, split estimated"
-    };
-    block.title_bottom(Line::styled(
-        format!(" {note} "),
-        Style::default().fg(TEXT_DIM),
-    ))
-}
-
 /// Model name without the vendor prefix that every row would repeat.
 pub fn model_name(model: &str) -> &str {
     model.strip_prefix("claude-").unwrap_or(model)
@@ -308,44 +281,6 @@ pub fn ribbon(budget: &BudgetStats, width: usize) -> Line<'static> {
         *cell = Span::styled("│", style.add_modifier(Modifier::BOLD));
     }
     Line::from(spans)
-}
-
-/// Swatch, name and size of each category, as many as fit, then what the cut in the ribbon
-/// means.
-pub fn ribbon_legend(budget: &BudgetStats, width: u16) -> Vec<Span<'static>> {
-    let mut spans: Vec<Span> = Vec::new();
-    let mut used = 0;
-    let mut push = |item: Vec<Span<'static>>| {
-        let item_width = spans_width(&item);
-        if used + item_width <= width {
-            used += item_width;
-            spans.extend(item);
-        }
-    };
-    for stat in budget.categories.iter().filter(|c| c.tokens > 0) {
-        push(vec![
-            Span::styled("■ ", Style::default().fg(cat_color(stat.category))),
-            Span::styled(
-                cat_label(stat.category).to_lowercase() + " ",
-                Style::default().fg(TEXT_DIM),
-            ),
-            Span::styled(
-                short_tokens(stat.tokens as u64) + "   ",
-                Style::default().fg(TEXT_MAIN),
-            ),
-        ]);
-    }
-    if budget.cache_hit_tokens > 0 {
-        push(vec![
-            Span::styled("│ ", Style::default().fg(TEXT_TITLE)),
-            Span::styled("cached up to here ", Style::default().fg(TEXT_DIM)),
-            Span::styled(
-                short_tokens(budget.cache_hit_tokens as u64),
-                Style::default().fg(TEXT_MAIN),
-            ),
-        ]);
-    }
-    spans
 }
 
 /// The ribbon when only the fill level is known.
@@ -717,7 +652,6 @@ mod tests {
             assert_eq!(cells.width(), 60);
             let cuts = cells.spans.iter().filter(|s| s.content == "│").count();
             assert_eq!(cuts, usize::from(budget.cache_hit_tokens > 0));
-            assert!(spans_width(&ribbon_legend(&budget, 40)) <= 40);
         }
     }
 
@@ -728,7 +662,7 @@ mod tests {
             app.hit_map.clear();
             let controls = vec![
                 BorderControl::btn("a", "this project", false, ClickAction::ToggleHelp),
-                BorderControl::choice("everything", true, ClickAction::ToggleHelp),
+                BorderControl::btn("", "everything", true, ClickAction::ToggleHelp),
                 BorderControl::text("12 things"),
             ];
             let area = Rect::new(5, 0, width, 3);

@@ -1,4 +1,3 @@
-use super::Ui;
 use super::app::App;
 use super::theme::panel;
 use crate::analysis::finalize_session;
@@ -28,14 +27,6 @@ pub struct BlockEditor {
 }
 
 impl App {
-    /// Nothing went wrong, so `next` doesn't let this push the key hints away.
-    fn refuse_edit(&mut self, why: &str, short: &str) {
-        match self.ui {
-            Ui::Classic => self.notify_error(why),
-            Ui::Next => self.notify(short),
-        }
-    }
-
     pub fn open_editor(&mut self, removing: bool) {
         self.search_input_active = false;
         let session = Arc::clone(&self.session);
@@ -49,10 +40,7 @@ impl App {
             && self.live_label.is_some()
         {
             let Some(target) = &block.live_target else {
-                self.refuse_edit(
-                    "Only text tool results can be edited live",
-                    "Only tool results can change",
-                );
+                self.notify("Only tool results can change");
                 return;
             };
             let text = edits
@@ -61,10 +49,7 @@ impl App {
             (Destination::Proxy(target.clone()), text)
         } else {
             if self.live_label.is_some() {
-                self.refuse_edit(
-                    "Not editable in watch mode; use `cviz <file>`",
-                    "Read-only while watching",
-                );
+                self.notify("Read-only while watching");
                 return;
             }
             if !removing
@@ -77,7 +62,7 @@ impl App {
                 )
             {
                 let why = "Not editable; x removes it";
-                self.refuse_edit(why, why);
+                self.notify(why);
                 return;
             }
             (
@@ -311,7 +296,7 @@ impl BlockEditor {
 mod tests {
     use super::*;
     use crate::parsers::{InputFormat, parse_bytes};
-    use crate::tui::{app::ActiveTab, handle_key};
+    use crate::tui::{handle_key, next};
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
 
@@ -324,11 +309,10 @@ mod tests {
         let raw = br#"{"messages":[{"role":"user","content":"keep"},{"role":"assistant","content":"replace me"}]}"#;
         let session = parse_bytes(raw, "test", None, InputFormat::OpenAi).unwrap();
         let mut app = App::new(session, None, None);
-        app.tab = ActiveTab::Inspector;
-        app.inspector_search = "replace".into();
+        app.reveal_block(1);
         key(&mut app, KeyCode::Char('e'), KeyModifiers::NONE);
         let mut term = Terminal::new(TestBackend::new(80, 24)).unwrap();
-        term.draw(|f| crate::tui::ui::draw(f, &mut app)).unwrap();
+        term.draw(|f| next::draw(f, &mut app)).unwrap();
         key(&mut app, KeyCode::Char('u'), KeyModifiers::CONTROL);
         app.editor.as_mut().unwrap().insert("é界\nline");
         key(&mut app, KeyCode::Home, KeyModifiers::NONE);
@@ -345,7 +329,6 @@ mod tests {
             turn.total_tokens,
             turn.blocks.iter().map(|b| b.tokens).sum::<usize>()
         );
-        app.inspector_search = "éline".into();
         key(&mut app, KeyCode::Char('x'), KeyModifiers::NONE);
         key(&mut app, KeyCode::Esc, KeyModifiers::NONE);
         assert_eq!(app.current_turn().unwrap().blocks.len(), 2);

@@ -1,4 +1,4 @@
-//! Keys of the `next` layout. A key means the same wherever it works.
+//! Keys of the screens. A key means the same wherever it works.
 
 use super::{Page, Tab};
 use crate::tui::app::{App, Motion};

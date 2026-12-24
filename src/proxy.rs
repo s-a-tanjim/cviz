@@ -542,7 +542,7 @@ mod tests {
         assert_eq!(prepare(original.clone()), original);
         let mut app = App::new(rx.borrow().clone(), Some("proxy".into()), None);
         app.proxy_edits = Some(edits);
-        app.jump_to_category_in_inspector(BlockCategory::ToolResult);
+        app.select_first(BlockCategory::ToolResult);
         app.open_editor(false);
         app.editor_key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
         app.editor.as_mut().unwrap().insert("summary");

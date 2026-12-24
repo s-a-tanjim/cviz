@@ -1,6 +1,7 @@
 //! What is in the window: blocks under their categories, or in conversation order.
 
 use crate::model::{BlockCategory, ContextBlock};
+use crate::proxy_edits::ToolTarget;
 use crate::tui::app::{App, InspectorFilter, Motion};
 use crate::tui::derived::{InspectorView, Memo, sub_group};
 use crate::tui::widgets::cat_label;
@@ -104,6 +105,8 @@ pub struct SelectionMemory {
     selected: Selected,
     /// Position and content of the block.
     block: Option<(usize, u64)>,
+    /// The same tool result, although an edit has changed what is sent.
+    target: Option<ToolTarget>,
     scroll: usize,
 }
 
@@ -355,7 +358,7 @@ impl App {
     }
 
     /// Select a block wherever it is, giving up whatever hides it.
-    pub(super) fn reveal_block(&mut self, block: usize) {
+    pub(in crate::tui) fn reveal_block(&mut self, block: usize) {
         self.inspector_filter = InspectorFilter::All;
         self.inspector_search.clear();
         self.next.context.selected = Selected::Block;
@@ -382,9 +385,11 @@ impl App {
             let b = self.current_turn()?.blocks.get(i)?;
             Some((i, b.content_hash))
         });
+        let target = block.and_then(|(i, _)| self.current_turn()?.blocks[i].live_target.clone());
         SelectionMemory {
             selected: self.next.context.selected.clone(),
             block,
+            target,
             scroll: self.inspector_scroll,
         }
     }
@@ -401,6 +406,10 @@ impl App {
             let found = t.blocks.get(at).filter(same);
             found
                 .or_else(|| t.blocks.iter().find(same))
+                .or_else(|| {
+                    let target = Some(memory.target.as_ref()?);
+                    t.blocks.iter().find(|b| b.live_target.as_ref() == target)
+                })
                 .map(|b| b.index)
         });
         let view = self.inspector_view();
@@ -469,7 +478,7 @@ impl App {
     }
 
     /// Call after editing the search.
-    pub(super) fn block_search_changed(&mut self) {
+    pub(in crate::tui) fn block_search_changed(&mut self) {
         self.next.context.selected = if self.inspector_search.is_empty() {
             Selected::First
         } else {

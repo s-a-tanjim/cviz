@@ -50,7 +50,7 @@ pub fn draw_filter_picker(f: &mut Frame, app: &mut App, area: Rect) {
         return;
     };
     let stats = app.filter_stats();
-    let anchor = app.hit_map.inspector_list.unwrap_or(area);
+    let anchor = app.hit_map.next.filter_anchor.unwrap_or(area);
     let count_all = InspectorFilter::ALL.len();
     let inner = option_popup(f, app, area, anchor, "filter blocks", count_all);
     app.hit_map.filter_list = Some(inner);

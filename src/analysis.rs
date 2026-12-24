@@ -357,19 +357,15 @@ pub struct TreeNode {
     pub children: Vec<TreeNode>,
 }
 
-/// Flattened row for CLI rendering and interactive TUI tree navigation.
+/// Flattened row for CLI rendering.
 #[derive(Debug, Clone)]
 pub struct FlatTreeRow {
-    pub id: String,
     pub depth: usize,
     pub label: String,
     pub category: Option<BlockCategory>,
     pub tokens: usize,
     pub pct_of_total: f64,
     pub badge: Option<String>,
-    pub block_index: Option<usize>,
-    pub has_children: bool,
-    pub is_expanded: bool,
     pub is_last_sibling: bool,
     pub ancestor_continues: Vec<bool>,
 }
@@ -545,39 +541,21 @@ fn blocks_badge(n: usize) -> String {
     format!("{n} block{}", if n == 1 { "" } else { "s" })
 }
 
-pub fn flatten_tree(
-    root: &TreeNode,
-    expanded: &HashSet<String>,
-    min_tokens: usize,
-    max_depth: usize,
-) -> Vec<FlatTreeRow> {
+pub fn flatten_tree(root: &TreeNode, min_tokens: usize, max_depth: usize) -> Vec<FlatTreeRow> {
     let mut rows = Vec::new();
-    let is_exp = expanded.contains(&root.id);
     rows.push(FlatTreeRow {
-        id: root.id.clone(),
         depth: 0,
         label: root.label.clone(),
         category: root.category,
         tokens: root.tokens,
         pct_of_total: root.pct_of_total,
         badge: root.badge.clone(),
-        block_index: root.block_index,
-        has_children: !root.children.is_empty(),
-        is_expanded: is_exp,
         is_last_sibling: true,
         ancestor_continues: Vec::new(),
     });
 
-    if is_exp && max_depth > 0 {
-        flatten_children(
-            &root.children,
-            1,
-            expanded,
-            min_tokens,
-            max_depth,
-            &[],
-            &mut rows,
-        );
+    if max_depth > 0 {
+        flatten_children(&root.children, 1, min_tokens, max_depth, &[], &mut rows);
     }
     rows
 }
@@ -585,7 +563,6 @@ pub fn flatten_tree(
 fn flatten_children(
     children: &[TreeNode],
     depth: usize,
-    expanded: &HashSet<String>,
     min_tokens: usize,
     max_depth: usize,
     ancestors: &[bool],
@@ -599,61 +576,30 @@ fn flatten_children(
 
     for (idx, node) in visible.into_iter().enumerate() {
         let is_last = idx + 1 == len;
-        let has_children = !node.children.is_empty() && depth < max_depth;
-        let is_exp = has_children && expanded.contains(&node.id);
 
         out.push(FlatTreeRow {
-            id: node.id.clone(),
             depth,
             label: node.label.clone(),
             category: node.category,
             tokens: node.tokens,
             pct_of_total: node.pct_of_total,
             badge: node.badge.clone(),
-            block_index: node.block_index,
-            has_children,
-            is_expanded: is_exp,
             is_last_sibling: is_last,
             ancestor_continues: ancestors.to_vec(),
         });
 
-        if is_exp {
+        if depth < max_depth {
             let mut next_anc = ancestors.to_vec();
             next_anc.push(!is_last);
             flatten_children(
                 &node.children,
                 depth + 1,
-                expanded,
                 min_tokens,
                 max_depth,
                 &next_anc,
                 out,
             );
         }
-    }
-}
-
-/// Default expansion set (root + all category nodes expanded, sub-groups collapsed if large).
-pub fn default_expanded_ids(root: &TreeNode) -> HashSet<String> {
-    let mut set = HashSet::new();
-    set.insert(root.id.clone());
-    for cat in &root.children {
-        set.insert(cat.id.clone());
-    }
-    set
-}
-
-/// Expand every node in the tree (useful for static CLI `--depth 3`).
-pub fn all_expanded_ids(root: &TreeNode) -> HashSet<String> {
-    let mut set = HashSet::new();
-    collect_ids(root, &mut set);
-    set
-}
-
-fn collect_ids(node: &TreeNode, out: &mut HashSet<String>) {
-    out.insert(node.id.clone());
-    for c in &node.children {
-        collect_ids(c, out);
     }
 }
 
@@ -1494,9 +1440,9 @@ mod tests {
         let snapshot = || {
             let turn = &session.turns[0];
             let root = build_token_tree(&session, turn);
-            let rows: Vec<String> = flatten_tree(&root, &all_expanded_ids(&root), 0, 9)
+            let rows: Vec<String> = flatten_tree(&root, 0, 9)
                 .into_iter()
-                .map(|r| r.id)
+                .map(|r| format!("{} {} {}", r.depth, r.label, r.tokens))
                 .collect();
             let findings: Vec<String> = lint_session(&session, turn)
                 .findings

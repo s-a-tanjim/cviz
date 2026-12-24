@@ -18,15 +18,6 @@ pub enum SessionSort {
 }
 
 impl SessionSort {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Recent => "recent",
-            Self::Tokens => "tokens",
-            Self::Cost => "cost",
-            Self::PeakContext => "peak context",
-        }
-    }
-
     pub fn next(self) -> Self {
         match self {
             Self::Recent => Self::Tokens,

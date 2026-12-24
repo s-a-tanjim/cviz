@@ -2,18 +2,9 @@
 
 use super::highlighted;
 use crate::tui::text::{Query, clip, sanitize, wrap};
-use crate::tui::theme::{TEXT_DIM, TEXT_MAIN};
 use chrono::{DateTime, Local, TimeDelta, Utc};
 use ratatui::style::Style;
-use ratatui::text::{Line, Span};
-
-pub const FIELD: usize = 13;
-
-pub fn field(name: &str, value: Vec<Span<'static>>) -> Line<'static> {
-    let name = Span::styled(format!("{name:<FIELD$}"), Style::default().fg(TEXT_DIM));
-    let spans = std::iter::once(name).chain(value);
-    Line::from_iter(spans).style(Style::default().fg(TEXT_MAIN))
-}
+use ratatui::text::Line;
 
 pub fn push_wrapped(
     lines: &mut Vec<Line<'static>>,

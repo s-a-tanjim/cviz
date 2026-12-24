@@ -1,28 +1,11 @@
-//! Behaviour of the `next` layout: keys in, state and rendered cells out.
+//! Behaviour of the screens: keys in, state and rendered cells out.
 
 use super::*;
 use crate::demo::build_demo_session;
-use crate::model::{BlockCategory, Session};
+use crate::model::BlockCategory;
 use crate::tui::app::{ClickAction, InspectorFilter};
 use crate::tui::tests::{Machine, SIZES, Tui, footer, searchable};
 use crossterm::event::KeyCode;
-
-fn next(session: Session) -> Tui {
-    let mut tui = Tui::new(session);
-    enable(&mut tui.app);
-    tui.app.mark_dirty();
-    tui.settle();
-    tui
-}
-
-fn home(m: &Machine, cwd: &str, size: (u16, u16)) -> Tui {
-    let mut tui = m.launch(cwd, size);
-    enable(&mut tui.app);
-    tui.wait_for("startup", |app| {
-        !app.library.is_scanning() && app.preload.is_none()
-    });
-    tui
-}
 
 fn line(tui: &Tui, nth: usize) -> String {
     tui.screen().lines().nth(nth).unwrap().trim().to_string()
@@ -52,7 +35,7 @@ fn selected(tui: &Tui) -> String {
 #[test]
 fn enter_goes_in_and_esc_goes_back() {
     let m = Machine::with_sessions();
-    let mut tui = home(&m, "app", (130, 36));
+    let mut tui = m.open("app", (130, 36));
     assert_eq!(selected(&tui), "Fix the parser");
     assert!(line(&tui, 0).ends_with("? help  q quit"));
 
@@ -85,7 +68,7 @@ fn enter_goes_in_and_esc_goes_back() {
 
 #[test]
 fn an_issue_leads_to_its_block_and_back() {
-    let mut tui = next(build_demo_session());
+    let mut tui = Tui::new(build_demo_session());
     tui.type_keys("4a");
     let report = tui.app.lint_report().unwrap();
     let elsewhere = (report.findings.iter())
@@ -113,7 +96,7 @@ fn an_issue_leads_to_its_block_and_back() {
 
 #[test]
 fn the_list_of_turns_changes_the_turn_everywhere() {
-    let mut tui = next(build_demo_session());
+    let mut tui = Tui::new(build_demo_session());
     tui.press(KeyCode::Tab);
     assert_eq!(tui.app.next.tab, Tab::Turns);
     assert!(line(&tui, 0).contains("turn 7 of 7"));
@@ -139,7 +122,7 @@ fn the_list_of_turns_changes_the_turn_everywhere() {
 
 #[test]
 fn blocks_fold_under_categories_and_servers() {
-    let mut tui = next(build_demo_session());
+    let mut tui = Tui::new(build_demo_session());
     let rows = |tui: &Tui| tui.app.context_view().rows.len();
     let categories = tui.app.budget().unwrap().categories.len();
     let folded = |tui: &mut Tui| {
@@ -187,7 +170,7 @@ fn blocks_fold_under_categories_and_servers() {
 
 #[test]
 fn the_cursor_skips_what_cannot_be_selected() {
-    let mut tui = next(build_demo_session());
+    let mut tui = Tui::new(build_demo_session());
     tui.type_keys("g");
     let view = tui.app.context_view();
     let boundary = (view.rows.iter())
@@ -204,7 +187,7 @@ fn the_cursor_skips_what_cannot_be_selected() {
 
 #[test]
 fn searching_blocks() {
-    let mut tui = next(searchable());
+    let mut tui = Tui::new(searchable());
     tui.type_keys("/needle");
     assert!(tui.screen().contains("4 matches in 4 blocks"));
     tui.press(KeyCode::Enter);
@@ -238,7 +221,7 @@ fn searching_blocks() {
 
 #[test]
 fn filtering_blocks() {
-    let mut tui = next(build_demo_session());
+    let mut tui = Tui::new(build_demo_session());
     tui.type_keys("fs");
     assert_eq!(tui.app.inspector_filter, InspectorFilter::System);
     assert!(tui.screen().contains("only system"));
@@ -250,7 +233,7 @@ fn filtering_blocks() {
 
 #[test]
 fn a_block_scrolls_and_can_be_removed() {
-    let mut tui = next(searchable());
+    let mut tui = Tui::new(searchable());
     let turn = tui.app.current_turn().unwrap();
     let long = (turn.blocks.iter())
         .position(|b| b.category == BlockCategory::Assistant)
@@ -277,7 +260,7 @@ fn a_block_scrolls_and_can_be_removed() {
 #[test]
 fn home_lists_this_directory_then_projects() {
     let m = Machine::with_sessions();
-    let mut tui = home(&m, "app", (130, 36));
+    let mut tui = m.open("app", (130, 36));
     let mine = ["-", "Fix the parser", "Write zebra docs", "Set up CI"];
     assert_eq!(listed(&tui), [&mine[..], &["-", "[lib]"]].concat());
     // This directory can't be folded.
@@ -305,7 +288,7 @@ fn home_lists_this_directory_then_projects() {
 #[test]
 fn searching_sessions() {
     let m = Machine::with_sessions();
-    let mut tui = home(&m, "app", (130, 36));
+    let mut tui = m.open("app", (130, 36));
     tui.type_keys("/parser lib");
     assert_eq!(listed(&tui), ["-", "[lib]", "Parser for lib"]);
     assert_eq!(selected(&tui), "Parser for lib");
@@ -337,7 +320,7 @@ fn searching_sessions() {
 #[test]
 fn the_usage_page_leads_to_projects_and_models() {
     let m = Machine::with_sessions();
-    let mut tui = home(&m, "app", (130, 36));
+    let mut tui = m.open("app", (130, 36));
     assert!(tui.screen().contains("usage · this project · 30 days"));
     assert!(line(&tui, 1).contains("a scope  r range  u details"));
     tui.type_keys("ar");
@@ -383,7 +366,7 @@ fn the_usage_page_leads_to_projects_and_models() {
 #[test]
 fn a_directory_without_sessions_says_what_to_do() {
     let m = Machine::with_sessions();
-    let mut tui = home(&m, "empty", (80, 24));
+    let mut tui = m.open("empty", (80, 24));
     assert_eq!(listed(&tui)[0], "nothing here");
     assert!(tui.screen().contains("[d]") || tui.screen().contains("d opens a demo"));
     assert_eq!(tui.app.session_row(), 2, "the first project");
@@ -397,13 +380,13 @@ fn a_directory_without_sessions_says_what_to_do() {
     assert_eq!(tui.app.page(), Page::Session);
 
     let nothing = Machine::new();
-    let tui = home(&nothing, "empty", (80, 24));
+    let tui = nothing.open("empty", (80, 24));
     assert!(tui.screen().contains("No sessions in this directory") || tui.screen().contains("yet"));
 }
 
 #[test]
 fn the_header_collapses_when_there_is_little_height() {
-    let mut tui = next(build_demo_session());
+    let mut tui = Tui::new(build_demo_session());
     assert!(tui.screen().contains('▲'));
     assert!(line(&tui, 7).starts_with("1 context"));
     tui.resize(80, 16);
@@ -419,7 +402,7 @@ fn every_screen_draws_at_every_size() {
         "", "/x", "u", "um", "\n", "\n2", "\n3", "\n\nj\n", "\n?", "\nf", "d", "dg", "d2", "d2\n",
         "d3", "d3g", "d3/x", "d3\n", "d4", "d4a",
     ] {
-        let mut tui = home(&m, "app", (130, 36));
+        let mut tui = m.open("app", (130, 36));
         for c in keys.chars() {
             let key = if c == '\n' {
                 KeyCode::Enter
@@ -451,7 +434,7 @@ fn every_screen_draws_at_every_size() {
 
 #[test]
 fn the_top_line_drops_whole_items() {
-    let mut tui = next(build_demo_session());
+    let mut tui = Tui::new(build_demo_session());
     tui.app.session = {
         let mut session = build_demo_session();
         session.title = "Investigate intermittent webhook failures in production".into();
@@ -476,7 +459,7 @@ fn the_top_line_drops_whole_items() {
 #[test]
 fn clicks_do_what_keys_do() {
     let m = Machine::with_sessions();
-    let mut tui = home(&m, "app", (130, 36));
+    let mut tui = m.open("app", (130, 36));
     tui.click_button(ClickAction::Next(Click::Usage), "details");
     assert_eq!(tui.app.page(), Page::Usage);
     tui.click_button(ClickAction::Next(Click::Home), "cviz");
@@ -498,7 +481,7 @@ fn clicks_do_what_keys_do() {
 #[test]
 fn only_changes_are_drawn_and_derived_data_is_reused() {
     let m = Machine::with_sessions();
-    let mut tui = home(&m, "app", (130, 36));
+    let mut tui = m.open("app", (130, 36));
     tui.press(KeyCode::Enter);
     let frames = tui.frames;
     tui.app.poll_background();
@@ -535,7 +518,7 @@ fn words_are_kept_whole_where_possible() {
 
 #[test]
 fn a_compaction_shows_at_every_width() {
-    let mut tui = next(build_demo_session());
+    let mut tui = Tui::new(build_demo_session());
     assert!(footer(&tui).contains("Esc back"));
     tui.press(KeyCode::Tab);
     // The compaction is turn 6, the lost cache turn 4.
@@ -595,7 +578,7 @@ fn a_compaction_shows_at_every_width() {
         "what was dropped comes first: {first}"
     );
 
-    let mut tui = next(searchable());
+    let mut tui = Tui::new(searchable());
     tui.press(KeyCode::Tab);
     assert!(!footer(&tui).contains("compaction"));
 }
@@ -617,7 +600,7 @@ fn shared_model() -> Machine {
 #[test]
 fn a_model_leads_to_exactly_the_sessions_behind_its_figure() {
     let m = shared_model();
-    let mut tui = home(&m, "app", (80, 24));
+    let mut tui = m.open("app", (80, 24));
     tui.type_keys("u");
     tui.press(KeyCode::Tab);
     let stats = tui.app.usage_stats();
@@ -653,7 +636,7 @@ fn a_project_from_the_usage_page_starts_at_the_top_of_the_list() {
             m.claude(&name, &id, (2 + project) * day + nth, &id, tokens);
         }
     }
-    let mut tui = home(&m, "p0", (80, 16));
+    let mut tui = m.open("p0", (80, 16));
     tui.type_keys("u");
     for _ in 0..5 {
         tui.press(KeyCode::Down);
@@ -692,7 +675,7 @@ fn recent_projects_are_unfolded() {
         m.claude("lib", &format!("l-{nth}"), (9 + nth) * day, &title, 3_000);
     }
     m.claude("old", "o", 30 * day, "Ancient", 3_000);
-    let mut tui = home(&m, "app", (80, 24));
+    let mut tui = m.open("app", (80, 24));
     assert_eq!(
         listed(&tui)[4..],
         ["-", "[lib]", "Today in lib", "5 older", "[old]"]
@@ -723,7 +706,7 @@ fn recent_projects_are_unfolded() {
 fn controls_are_whole_or_absent() {
     let m = shared_model();
     for keys in ["", "um\n", "\n", "\ng", "\n\nj\n", "u"] {
-        let mut tui = home(&m, "app", (130, 36));
+        let mut tui = m.open("app", (130, 36));
         for c in keys.chars() {
             tui.press(match c {
                 '\n' => KeyCode::Enter,
@@ -747,7 +730,7 @@ fn controls_are_whole_or_absent() {
 
 #[test]
 fn messages_leave_the_hints_alone_and_break_between_words() {
-    let mut tui = next(build_demo_session());
+    let mut tui = Tui::new(build_demo_session());
     tui.resize(80, 24);
     tui.app.next.context = Context::default();
     let turn = tui.app.current_turn().unwrap();
@@ -786,7 +769,7 @@ fn nothing_is_not_listed_and_unknown_sizes_are_explained() {
     nothing.tokens = 0;
     turn.blocks.insert(0, nothing);
     crate::analysis::finalize_session(&mut session);
-    let mut tui = next(session);
+    let mut tui = Tui::new(session);
     assert!(!tui.screen().contains("Not itemised"));
     assert!(tui.screen().contains("size unknown"));
     tui.type_keys("Gh");
@@ -809,7 +792,7 @@ fn nothing_is_not_listed_and_unknown_sizes_are_explained() {
 
 #[test]
 fn a_change_leads_to_its_block_and_back() {
-    let mut tui = next(build_demo_session());
+    let mut tui = Tui::new(build_demo_session());
     tui.type_keys("2");
     tui.type_keys("N");
     assert_eq!(tui.app.active_turn_idx, 5);
@@ -836,7 +819,7 @@ fn a_change_leads_to_its_block_and_back() {
 
 #[test]
 fn a_lost_cache_is_explained() {
-    let mut tui = next(build_demo_session());
+    let mut tui = Tui::new(build_demo_session());
     tui.type_keys("2");
     tui.press(KeyCode::Home);
     tui.type_keys("n");
@@ -853,7 +836,7 @@ fn a_lost_cache_is_explained() {
 
 #[test]
 fn history_searches_the_whole_session() {
-    let mut tui = next(build_demo_session());
+    let mut tui = Tui::new(build_demo_session());
     tui.type_keys("3/lock");
     let rows = tui.app.life_rows();
     assert!(!rows.is_empty());
@@ -896,7 +879,7 @@ fn history_searches_the_whole_session() {
 
 #[test]
 fn the_strip_takes_clicks_and_drags() {
-    let mut tui = next(build_demo_session());
+    let mut tui = Tui::new(build_demo_session());
     let strip = tui.app.hit_map.next.strip.unwrap();
     let col = |turn: usize| strip.area.x + strip.axis.columns_of(turn).start as u16;
     tui.click(col(2), strip.area.y);
@@ -915,7 +898,7 @@ fn the_strip_takes_clicks_and_drags() {
 
 #[test]
 fn a_block_can_be_copied() {
-    let mut tui = next(searchable());
+    let mut tui = Tui::new(searchable());
     tui.app.reveal_block(0);
     tui.type_keys("y");
     assert_eq!(tui.app.clipboard.as_deref(), Some("needle one\nNEEDLE two"));
@@ -931,7 +914,7 @@ fn large_groups_show_their_largest_blocks_first() {
         turn.blocks.push(block);
     }
     crate::analysis::finalize_session(&mut session);
-    let mut tui = next(session);
+    let mut tui = Tui::new(session);
     let more = |tui: &Tui| {
         let rows = &tui.app.context_view().rows;
         rows.iter().position(|r| matches!(r, context::Row::More(_)))
@@ -949,7 +932,7 @@ fn large_groups_show_their_largest_blocks_first() {
 #[test]
 fn home_shows_usage_per_day_where_there_is_room() {
     let m = Machine::with_sessions();
-    let mut tui = home(&m, "app", (180, 40));
+    let mut tui = m.open("app", (180, 40));
     for range in 0..4 {
         for width in 76..=180 {
             tui.resize(width, 40);
@@ -970,7 +953,7 @@ fn home_shows_usage_per_day_where_there_is_room() {
 
 #[test]
 fn issues_of_the_whole_session_lead_to_their_turns() {
-    let mut tui = next(build_demo_session());
+    let mut tui = Tui::new(build_demo_session());
     tui.type_keys("4");
     let screen = tui.screen();
     assert!(screen.contains("issues · whole session"), "{screen}");
@@ -997,7 +980,7 @@ fn issues_of_the_whole_session_lead_to_their_turns() {
     assert!(tui.screen().contains("issues · turn 7"));
     let mut one = build_demo_session();
     one.turns.truncate(1);
-    let mut tui = next(one);
+    let mut tui = Tui::new(one);
     tui.type_keys("4a");
     assert!(tui.screen().contains("issues · turn 1"));
 }
@@ -1018,7 +1001,7 @@ fn a_lost_cache_without_a_block_leads_to_its_turn() {
     for turn in &mut session.turns {
         turn.usage.as_mut().unwrap().cache_read_tokens = turn.cache_prefix_tokens;
     }
-    let mut tui = next(session);
+    let mut tui = Tui::new(session);
     tui.type_keys("4");
     let issues = tui.app.session_issues();
     let at = issues
@@ -1046,7 +1029,7 @@ fn thinking_without_text_is_one_row() {
             b.content_hash = crate::model::hash_str("");
         }
     }
-    let mut tui = next(session);
+    let mut tui = Tui::new(session);
     let spent = |tui: &Tui| tui.app.life_rows().iter().map(|r| r.cost).sum::<f64>();
     let total: f64 = tui.app.history().lives.iter().map(|l| l.cost).sum();
     tui.type_keys("3");
@@ -1061,4 +1044,119 @@ fn thinking_without_text_is_one_row() {
     assert!(tui.screen().contains("thinking, text not recorded"));
     tui.press(KeyCode::Enter);
     assert_eq!(tui.app.next.tab, Tab::History);
+}
+
+#[test]
+fn launch_reads_the_directorys_newest_session_without_blocking() {
+    let m = Machine::with_sessions();
+    let mut tui = m.launch("app", (130, 36));
+    assert_eq!(tui.app.page(), Page::Home);
+    assert!(tui.app.loading.is_none(), "no overlay");
+    assert!(!tui.app.has_session());
+    tui.wait_for("startup", |app| {
+        !app.library.is_scanning() && app.preload.is_none()
+    });
+    assert_eq!(tui.app.page(), Page::Home, "stays where the user is");
+    assert_eq!(tui.app.session.title, "Fix the parser");
+    let wake = tui.app.next_wake(std::time::Instant::now());
+    assert_eq!(wake, None, "nothing left to do");
+    assert!(!listed(&tui).contains(&"Look around".to_string()));
+
+    // It is in memory already; any other one is loaded first.
+    tui.press(KeyCode::Enter);
+    assert_eq!(tui.app.page(), Page::Session);
+    tui.press(KeyCode::Esc);
+    tui.press(KeyCode::Char('j'));
+    tui.press(KeyCode::Enter);
+    assert!(tui.app.loading.is_some());
+    tui.finish_loading();
+    assert_eq!(tui.app.page(), Page::Session);
+    assert_eq!(tui.app.session.title, "Write zebra docs");
+}
+
+#[test]
+fn unusable_sessions_are_skipped_and_hidden() {
+    let m = Machine::with_sessions();
+    // Started and quit; and not a transcript at all.
+    let mut quit = m.claude_lines("app", 0, "<command-name>/exit</command-name>", 0, 0);
+    quit[0]["message"]["content"] = "<command-name>/exit</command-name>".into();
+    m.write(&m.claude_path("app", "quit"), 0, &quit);
+    std::fs::write(m.claude_path("app", "garbage"), "not json").unwrap();
+
+    let mut tui = m.open("app", (130, 36));
+    let usable = ["-", "Fix the parser", "Write zebra docs", "Set up CI", "-"];
+    assert_eq!(listed(&tui)[..5], usable);
+    assert_eq!(selected(&tui), "Fix the parser");
+    assert_eq!(tui.app.session.title, "Fix the parser");
+    assert!(tui.app.status.is_none());
+    // Shown on request, together with subagents.
+    let before = listed(&tui).len();
+    tui.type_keys("t");
+    assert_eq!(listed(&tui).len(), before + 3);
+    assert_eq!(selected(&tui), "Fix the parser");
+}
+
+#[test]
+fn a_newest_session_that_does_not_load_gives_way_to_the_next() {
+    let m = Machine::with_sessions();
+    // Counts as a session for the index, but the parser wants UTF-8.
+    let lines = m.claude_lines("app", 0, "Broken", 5_000, 1);
+    let path = m.claude_path("app", "broken");
+    m.write(&path, 0, &lines);
+    let mut bytes = std::fs::read(&path).unwrap();
+    bytes.extend(b"\n\xff\xfe\n");
+    std::fs::write(&path, bytes).unwrap();
+
+    let mut tui = m.open("app", (130, 36));
+    assert_eq!(tui.app.session.title, "Fix the parser");
+    assert_eq!(selected(&tui), "Fix the parser");
+    assert!(tui.app.status.is_none(), "nothing the user has to know");
+    // Asked for by hand it says why, before where.
+    tui.app.open_summary(&path);
+    tui.finish_loading();
+    let status = tui.app.status.clone().unwrap().text;
+    assert!(status.starts_with("input is not valid UTF-8"), "{status}");
+    assert!(
+        status.ends_with("broken.jsonl") && status.contains('…'),
+        "{status}"
+    );
+}
+
+#[test]
+fn rows_are_ordered_by_the_age_they_show() {
+    let m = Machine::with_sessions();
+    // Copied or touched just now, but last used long ago.
+    let old = m.claude_path("app", "a-old");
+    let file = std::fs::File::options().write(true).open(old).unwrap();
+    file.set_modified(std::time::SystemTime::now()).unwrap();
+    let tui = m.open("app", (130, 36));
+    let usable = ["Fix the parser", "Write zebra docs", "Set up CI"];
+    assert_eq!(listed(&tui)[1..4], usable);
+}
+
+#[test]
+fn session_search_covers_what_the_index_knows() {
+    let m = Machine::with_sessions();
+    let mut tui = m.open("app", (130, 36));
+    tui.press(KeyCode::Char('/'));
+    for (query, expected) in [
+        ("feature-x zebra", "Write zebra docs"), // branch + title
+        ("opus ci", "Set up CI"),                // model
+        ("codex", "Parser for lib"),             // agent
+        ("a-old", "Set up CI"),                  // session id
+    ] {
+        tui.ctrl('u');
+        tui.type_keys(query);
+        let mut found = listed(&tui);
+        found.retain(|l| l != "-" && !l.starts_with('['));
+        assert_eq!(found, [expected], "{query}");
+    }
+    // The field keeps focus while moving, and takes pasted text.
+    tui.ctrl('u');
+    tui.type_keys("pars");
+    tui.press(KeyCode::Down);
+    assert!(tui.app.next.home.typing);
+    tui.ctrl('u');
+    crate::tui::handle_event(&mut tui.app, crossterm::event::Event::Paste("zebra".into()));
+    assert_eq!(selected(&tui), "Write zebra docs");
 }

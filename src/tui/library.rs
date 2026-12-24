@@ -1,4 +1,4 @@
-//! Every agent session on this machine, as Home and the Sessions browser see it.
+//! Every agent session on this machine, as Home sees it.
 
 use crate::model::format_bytes;
 use crate::tui::background::Waker;
@@ -47,8 +47,6 @@ pub struct Here {
     pub project: Option<PathBuf>,
     /// Main sessions as indices into [`Library::sessions`], newest first.
     pub sessions: Vec<usize>,
-    /// How many of its sessions have no requests. They are only in `sessions` on request.
-    pub empty: usize,
 }
 
 #[derive(Default)]
@@ -188,11 +186,6 @@ impl Library {
         &self.sessions
     }
 
-    pub fn main_session_count(&self) -> usize {
-        let listed = |s: &&SessionSummary| !s.is_subagent && !s.is_empty();
-        self.sessions.iter().filter(listed).count()
-    }
-
     #[cfg(test)]
     pub fn pretend_size(&mut self, path: &Path, size_bytes: u64) {
         let found = self.sessions.iter_mut().find(|s| s.path == path);
@@ -217,11 +210,9 @@ impl Library {
                 };
             };
             let project = Some(found.project());
-            let all = found.sessions.len();
             let listed: Vec<&SessionSummary> = (found.sessions.iter().copied())
                 .filter(|s| !s.is_empty())
                 .collect();
-            let empty = all - listed.len();
             let listed = if self.show_empty {
                 found.sessions
             } else {
@@ -232,7 +223,6 @@ impl Library {
             Here {
                 sessions: paths.into_iter().filter_map(index_of).collect(),
                 project,
-                empty,
                 dir: found.dir,
             }
         })
