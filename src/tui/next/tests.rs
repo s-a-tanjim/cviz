@@ -86,7 +86,7 @@ fn enter_goes_in_and_esc_goes_back() {
 #[test]
 fn an_issue_leads_to_its_block_and_back() {
     let mut tui = next(build_demo_session());
-    tui.press(KeyCode::Char('4'));
+    tui.type_keys("4a");
     let report = tui.app.lint_report().unwrap();
     let elsewhere = (report.findings.iter())
         .position(|f| f.block_turn.is_some())
@@ -417,7 +417,7 @@ fn every_screen_draws_at_every_size() {
     let m = Machine::with_sessions();
     for keys in [
         "", "/x", "u", "um", "\n", "\n2", "\n3", "\n\nj\n", "\n?", "\nf", "d", "dg", "d2", "d2\n",
-        "d3", "d3g", "d3/x", "d3\n", "d4",
+        "d3", "d3g", "d3/x", "d3\n", "d4", "d4a",
     ] {
         let mut tui = home(&m, "app", (130, 36));
         for c in keys.chars() {
@@ -966,4 +966,99 @@ fn home_shows_usage_per_day_where_there_is_room() {
     }
     tui.resize(80, 24);
     assert!(tui.screen().lines().nth(3).unwrap().starts_with('╰'));
+}
+
+#[test]
+fn issues_of_the_whole_session_lead_to_their_turns() {
+    let mut tui = next(build_demo_session());
+    tui.type_keys("4");
+    let screen = tui.screen();
+    assert!(screen.contains("issues · whole session"), "{screen}");
+    let issues = tui.app.session_issues();
+    let lost = |i: &crate::insights::SessionIssue| i.title.starts_with("Cache lost");
+    let at = issues.iter().position(lost).unwrap();
+    while tui.app.selected_issue() != at {
+        tui.press(KeyCode::Down);
+    }
+    tui.press(KeyCode::Enter);
+    assert_eq!(
+        (tui.app.next.tab, tui.app.active_turn_idx),
+        (Tab::Context, 3)
+    );
+    assert_eq!(tui.app.context_block(), issues[at].block);
+    tui.press(KeyCode::Esc);
+    assert_eq!(
+        (tui.app.next.tab, tui.app.active_turn_idx),
+        (Tab::Issues, 6)
+    );
+    assert_eq!(tui.app.selected_issue(), at);
+
+    tui.type_keys("a");
+    assert!(tui.screen().contains("issues · turn 7"));
+    let mut one = build_demo_session();
+    one.turns.truncate(1);
+    let mut tui = next(one);
+    tui.type_keys("4a");
+    assert!(tui.screen().contains("issues · turn 1"));
+}
+
+#[test]
+fn a_lost_cache_without_a_block_leads_to_its_turn() {
+    let mut session = build_demo_session();
+    // The same prefix, so only the pause explains it.
+    let first = session.turns[2].blocks[2].clone();
+    for turn in &mut session.turns[3..] {
+        turn.blocks[2] = first.clone();
+    }
+    session.turns[3].timestamp = session.turns[2]
+        .timestamp
+        .map(|t| t + chrono::TimeDelta::hours(2));
+    crate::analysis::finalize_session(&mut session);
+    session.turns[3].cache_prefix_tokens = 0;
+    for turn in &mut session.turns {
+        turn.usage.as_mut().unwrap().cache_read_tokens = turn.cache_prefix_tokens;
+    }
+    let mut tui = next(session);
+    tui.type_keys("4");
+    let issues = tui.app.session_issues();
+    let at = issues
+        .iter()
+        .position(|i| i.title == "Cache lost once after a pause");
+    let at = at.unwrap_or_else(|| panic!("{issues:#?}"));
+    *tui.app.issue_slot() = at;
+    tui.settle();
+    tui.press(KeyCode::Enter);
+    assert_eq!((tui.app.next.tab, tui.app.active_turn_idx), (Tab::Turns, 3));
+    assert!(footer(&tui).contains("Esc back to issues"));
+    tui.press(KeyCode::Esc);
+    assert_eq!(
+        (tui.app.next.tab, tui.app.active_turn_idx),
+        (Tab::Issues, 6)
+    );
+}
+
+#[test]
+fn thinking_without_text_is_one_row() {
+    let mut session = build_demo_session();
+    for b in session.turns.iter_mut().flat_map(|t| &mut t.blocks) {
+        if b.category == BlockCategory::Thinking {
+            b.content = "".into();
+            b.content_hash = crate::model::hash_str("");
+        }
+    }
+    let mut tui = next(session);
+    let spent = |tui: &Tui| tui.app.life_rows().iter().map(|r| r.cost).sum::<f64>();
+    let total: f64 = tui.app.history().lives.iter().map(|l| l.cost).sum();
+    tui.type_keys("3");
+    let rows = tui.app.life_rows();
+    let thinking: Vec<usize> = (0..rows.len())
+        .filter(|&i| rows[i].category == BlockCategory::Thinking)
+        .collect();
+    assert_eq!(thinking.len(), 1);
+    assert!((spent(&tui) - total).abs() < 1e-9);
+    tui.app.next.lives.selected = thinking[0];
+    tui.settle();
+    assert!(tui.screen().contains("thinking, text not recorded"));
+    tui.press(KeyCode::Enter);
+    assert_eq!(tui.app.next.tab, Tab::History);
 }

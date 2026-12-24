@@ -4,12 +4,13 @@ use super::context::{ContextView, Group, Row, Shown};
 use super::history_view::life_story;
 use super::home_view::padded;
 use super::{Click, Tab, clip_words, history_view, issues_view, panel_with, strip, turns_view};
+use crate::history::History;
 use crate::model::{BlockCategory, ContextBlock, Turn, format_delta, format_tokens};
 use crate::tui::app::{App, ClickAction};
 use crate::tui::text::{Query, clip, clip_path, fold, sanitize};
 use crate::tui::theme::BG_CANVAS;
 use crate::tui::theme::{
-    BORDER_DIM, CACHED, ERROR, MATCH_CURRENT, TEXT_DIM, TEXT_MAIN, TEXT_MUTED, TEXT_TITLE,
+    BORDER_DIM, CACHED, ERROR, KEY, MATCH_CURRENT, TEXT_DIM, TEXT_MAIN, TEXT_MUTED, TEXT_TITLE,
     button_spans, cat_color, meter_spans, panel, thermal,
 };
 use crate::tui::widgets::overlays::draw_waiting;
@@ -77,6 +78,15 @@ fn facts_line(app: &App, width: u16) -> Line<'static> {
             bold.fg(thermal(share)),
         ),
     ];
+    let newest = app.active_turn_idx + 1 == app.session.turns.len();
+    if let Some(left) = History::turns_left(&app.session).filter(|_| newest) {
+        let left = match left {
+            0 => "full with the next turn".to_string(),
+            1 => "full in ~1 turn".to_string(),
+            n => format!("full in ~{n} turns"),
+        };
+        facts.push((left, bold.fg(KEY)));
+    }
     if turn.index > 1 {
         let delta = format_delta(turn.delta_tokens);
         facts.push(if turn.compaction.is_some() {
@@ -126,7 +136,7 @@ fn facts_line(app: &App, width: u16) -> Line<'static> {
 }
 
 fn draw_tabs(f: &mut Frame, app: &mut App, area: Rect) {
-    let issues = app.lint_report().map_or(0, |r| r.findings.len());
+    let issues = app.issue_count();
     let mut spans = vec![Span::raw(" ")];
     for (tab, key) in Tab::ALL.into_iter().zip(["1", "2", "3", "4"]) {
         let label = match tab {

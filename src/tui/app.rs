@@ -726,13 +726,15 @@ impl App {
         Some(self.derived.budget.get(self.turn_key(), compute))
     }
 
+    pub fn lint_context(&self) -> Arc<LintContext> {
+        let compute = || LintContext::of(&self.session);
+        self.derived.lint_context.get(self.rev, compute)
+    }
+
     pub fn lint_report(&self) -> Option<Arc<LintReport>> {
         let turn = self.current_turn()?;
         let compute = || {
-            let context = self
-                .derived
-                .lint_context
-                .get(self.rev, || LintContext::of(&self.session));
+            let context = self.lint_context();
             lint_turn(&context, self.session.context_limit, turn)
         };
         Some(self.derived.lint.get(self.turn_key(), compute))

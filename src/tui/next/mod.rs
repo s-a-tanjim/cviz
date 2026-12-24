@@ -90,6 +90,7 @@ pub enum Click {
     ClearLifeSearch,
     LifeGrouping,
     LifeOrder,
+    IssueScope,
     Copy,
 }
 
@@ -133,6 +134,10 @@ pub struct Next {
     change_state: ListState,
     turn_rows: Memo<Rev, Vec<TurnRow>>,
     pub lives: Lives,
+    /// Whether Issues is about the selected turn instead of the whole session.
+    turn_issues: bool,
+    /// The selected issue of the whole session; `App::lint_selected` is the turn's.
+    issue: usize,
     jumps: Vec<Jump>,
 }
 
@@ -158,6 +163,7 @@ impl Next {
     pub fn session_replaced(&mut self) {
         self.context = Context::default();
         self.lives = Lives::default();
+        self.issue = 0;
         self.in_changes = false;
         self.jumps.clear();
     }
@@ -247,6 +253,16 @@ impl App {
         self.next.context.zoomed = false;
     }
 
+    /// Show what a turn did, to be undone by Esc.
+    fn jump_to_turn(&mut self, turn: usize) {
+        self.jump_to_context();
+        self.next.tab = Tab::Turns;
+        self.next.in_changes = false;
+        if turn != self.active_turn_idx {
+            self.set_turn(turn);
+        }
+    }
+
     /// Show a block of any turn, to be undone by Esc.
     fn jump_to_block(&mut self, turn: usize, block: usize, into: bool) {
         self.jump_to_context();
@@ -327,22 +343,6 @@ impl App {
         }
     }
 
-    /// Show the block of the selected issue, which may be in an earlier turn.
-    fn open_issue(&mut self) {
-        let Some(report) = self.lint_report() else {
-            return;
-        };
-        let Some(finding) = report.findings.get(self.lint_selected) else {
-            return;
-        };
-        let Some(block) = finding.block_index else {
-            self.notify("Concerns the whole turn");
-            return;
-        };
-        let turn = finding.block_turn.map_or(self.active_turn_idx, |t| t - 1);
-        self.jump_to_block(turn, block, false);
-    }
-
     /// Hand the selected block's text to the terminal's clipboard.
     fn copy_block(&mut self) {
         let block = self
@@ -386,6 +386,7 @@ impl App {
             Click::ClearLifeSearch => self.clear_life_search(),
             Click::LifeGrouping => self.toggle_life_grouping(),
             Click::LifeOrder => self.cycle_life_order(),
+            Click::IssueScope => self.toggle_issue_scope(),
             Click::Copy => self.copy_block(),
         }
     }

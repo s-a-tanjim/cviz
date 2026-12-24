@@ -374,14 +374,25 @@ fn session_hints(app: &App) -> Hints {
             ]));
         }
         Tab::Issues => {
-            let report = app.lint_report();
-            let finding = report
-                .as_ref()
-                .and_then(|r| r.findings.get(app.lint_selected));
-            if finding.is_some_and(|f| f.block_index.is_some()) {
-                hints.push(("Enter", "show the block".into()));
+            let at = app.selected_issue();
+            let enter = if app.whole_session_issues() {
+                let issues = app.session_issues();
+                issues.get(at).map(|i| match i.block {
+                    Some(_) => "show the block",
+                    None => "show the turn",
+                })
+            } else {
+                let report = app.lint_report();
+                let finding = report.as_ref().and_then(|r| r.findings.get(at));
+                (finding.and_then(|f| f.block_index)).map(|_| "show the block")
+            };
+            if let Some(enter) = enter {
+                hints.push(("Enter", enter.into()));
             }
             hints.push(back);
+            if app.session.turns.len() > 1 {
+                hints.push(("a", "scope".into()));
+            }
             hints.extend(own(&[("[ ]", "turn"), ("Tab", "next tab")]));
         }
     }
@@ -475,6 +486,10 @@ const HELP: &overlays::Help = &[
             ("g", "Single blocks, or added up by file and tool"),
             ("o", "Most expensive, largest, or oldest first"),
         ],
+    ),
+    (
+        "  Issues: what costs more than it should",
+        &[("a", "The whole session, or the selected turn")],
     ),
     (
         "The strip on top: the window at every turn",
