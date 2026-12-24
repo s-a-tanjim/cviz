@@ -382,16 +382,8 @@ pub fn build_token_tree(session: &Session, turn: &Turn) -> TreeNode {
     let mut file_read_counts: HashMap<String, usize> = HashMap::new();
     for b in &turn.blocks {
         *hash_counts.entry(b.content_hash).or_insert(0) += 1;
-        let is_read_tool = b.tool_name.as_deref().is_none_or(|t| {
-            let tl = t.to_lowercase();
-            !tl.contains("edit")
-                && !tl.contains("write")
-                && !tl.contains("patch")
-                && !tl.contains("delete")
-                && !tl.contains("remove")
-        });
         if b.category == BlockCategory::ToolResult
-            && is_read_tool
+            && is_reading_tool(b.tool_name.as_deref())
             && let Some(ref fp) = b.file_path
         {
             *file_read_counts.entry(fp.clone()).or_insert(0) += 1;
@@ -1003,6 +995,17 @@ impl LintContext {
                 .collect(),
         }
     }
+
+    pub fn was_called(&self, tool: &str) -> bool {
+        self.called_tools.contains(tool)
+    }
+}
+
+/// Whether a tool that names a file returns its content rather than changing it.
+pub fn is_reading_tool(tool: Option<&str>) -> bool {
+    let changes = ["edit", "write", "patch", "delete", "remove"];
+    let tool = tool.unwrap_or("").to_lowercase();
+    !changes.iter().any(|c| tool.contains(c))
 }
 
 pub fn lint_session(session: &Session, turn: &Turn) -> LintReport {

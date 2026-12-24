@@ -155,8 +155,8 @@ fn click_session(app: &mut App, at: (u16, u16), double: bool) {
             let Some(&(_, issue)) = found else {
                 return;
             };
-            if issue != app.lint_selected {
-                app.lint_selected = issue;
+            if issue != app.selected_issue() {
+                *app.issue_slot() = issue;
             } else if double {
                 app.open_issue();
             }

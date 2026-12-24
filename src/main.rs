@@ -2,6 +2,7 @@ mod analysis;
 mod cli_render;
 mod demo;
 mod history;
+mod insights;
 mod model;
 mod parsers;
 mod proxy;

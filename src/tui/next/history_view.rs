@@ -53,6 +53,8 @@ impl Order {
     }
 }
 
+const UNRECORDED: &str = "thinking, text not recorded";
+
 type ViewKey = (Rev, Order, bool, Option<String>, String);
 
 #[derive(Default)]
@@ -156,6 +158,9 @@ fn build(
             })
             .collect()
     };
+    if !by_source {
+        merge_unrecorded(session, history, &mut rows);
+    }
     match order {
         Order::Cost => rows.sort_by(|a, b| b.cost.total_cmp(&a.cost)),
         Order::Size => rows.sort_by_key(|r| Reverse(r.tokens)),
@@ -165,6 +170,27 @@ fn build(
         rows.sort_by_key(|r| r.lives[0]);
     }
     rows
+}
+
+/// Thinking whose text the transcript leaves out looks all the same, so it gets one row.
+fn merge_unrecorded(session: &Session, history: &History, rows: &mut Vec<Row>) {
+    let unrecorded = |row: &Row| {
+        row.category == BlockCategory::Thinking
+            && block_of(session, &history.lives[row.lives[0]]).is_some_and(|b| b.content.is_empty())
+    };
+    let (blank, mut rest): (Vec<Row>, Vec<Row>) = rows.drain(..).partition(unrecorded);
+    if let Some(first) = blank.first() {
+        rest.push(Row {
+            name: UNRECORDED.to_string(),
+            category: first.category,
+            tokens: blank.iter().map(|r| r.tokens).sum(),
+            carried: blank.iter().map(|r| r.carried).sum(),
+            cost: blank.iter().map(|r| r.cost).sum(),
+            lives: blank.iter().flat_map(|r| r.lives.clone()).collect(),
+        });
+        rest.sort_by_key(|r| r.lives[0]);
+    }
+    *rows = rest;
 }
 
 pub fn draw_history(f: &mut Frame, app: &mut App, area: Rect) {
@@ -306,9 +332,12 @@ fn draw_lives(f: &mut Frame, app: &mut App, area: Rect) {
             let lives = row.lives.iter().map(|l| &history.lives[*l]);
             lives.filter(|l| turns.clone().any(|t| l.is_in(t))).count()
         };
-        let turns = match &row.lives[..] {
-            [one] if !app.next.lives.by_source => history.lives[*one].turns().to_string(),
-            many => many.len().to_string(),
+        let turns = if app.next.lives.by_source {
+            row.lives.len()
+        } else if let [one] = row.lives[..] {
+            history.lives[one].turns()
+        } else {
+            (0..turns).filter(|t| present(*t..*t + 1) > 0).count()
         };
         spans.push(Span::styled(
             format!("{:>8}", format_tokens(row.tokens)),
@@ -399,6 +428,14 @@ fn draw_life(f: &mut Frame, app: &mut App, area: Rect) {
             app.active_turn_idx + 1,
         );
         push_wrapped(&mut lines, &text, width, 3, &none, main);
+        if row.name == UNRECORDED {
+            let why = "The agent does not write this text to its transcript, only that there was \
+                       some. The sizes are estimates.";
+            lines.push(Line::default());
+            push_wrapped(&mut lines, why, width, 3, &none, dim);
+            f.render_widget(Paragraph::new(lines), inner);
+            return;
+        }
         let mut lives: Vec<&BlockLife> = row.lives.iter().map(|l| &history.lives[*l]).collect();
         lives.sort_by(|a, b| b.cost.total_cmp(&a.cost));
         let room = (inner.height as usize).saturating_sub(lines.len());
@@ -529,6 +566,10 @@ impl App {
             self.next.lives.only = Some(row.name.clone());
             self.next.lives.by_source = false;
             self.next.lives.selected = 0;
+            return;
+        }
+        if row.name == UNRECORDED {
+            self.notify("The transcript has no text for these");
             return;
         }
         let history = self.history();

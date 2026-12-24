@@ -248,6 +248,7 @@ fn session(app: &mut App, key: KeyEvent, ctrl: bool) -> bool {
         KeyCode::Char('N') if tab == Tab::Turns => app.step_event(false),
         KeyCode::Right | KeyCode::Char('l') if tab == Tab::Turns => app.enter_changes(),
         KeyCode::Left | KeyCode::Char('h') if tab == Tab::Turns => app.next.in_changes = false,
+        KeyCode::Char('a') if tab == Tab::Issues => app.toggle_issue_scope(),
         KeyCode::Char('/') if tab == Tab::History => app.next.lives.typing = true,
         KeyCode::Char('g') if tab == Tab::History => app.toggle_life_grouping(),
         KeyCode::Char('o') if tab == Tab::History => app.cycle_life_order(),

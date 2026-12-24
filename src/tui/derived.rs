@@ -8,6 +8,7 @@ use crate::analysis::{
     build_timeline,
 };
 use crate::history::History;
+use crate::insights::SessionIssue;
 use crate::model::{BlockCategory, ContextBlock, Session, Turn};
 use crate::tui::app::InspectorFilter;
 use crate::tui::text::{Query, WrapRow, fold, sanitize};
@@ -63,6 +64,7 @@ pub type Rev = u64;
 pub struct Derived {
     pub timeline: Memo<Rev, Vec<TimelineRow>>,
     pub history: Memo<Rev, History>,
+    pub session_issues: Memo<Rev, Vec<SessionIssue>>,
     pub tool_usage: Memo<Rev, Session>,
     pub lint_context: Memo<Rev, LintContext>,
     pub trajectory: Memo<(Rev, Option<usize>), Trajectory>,

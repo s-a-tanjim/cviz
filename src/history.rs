@@ -132,6 +132,26 @@ impl History {
         self.turns.iter().take(turn + 1).map(|t| t.cost).sum()
     }
 
+    /// How many more turns fit into the window at the pace of the latest ones, if that is
+    /// close enough to matter.
+    pub fn turns_left(session: &Session) -> Option<usize> {
+        const PACE: usize = 20;
+        const SOON: usize = 50;
+        let turns = &session.turns;
+        let last = turns.len().checked_sub(1)?;
+        // A compaction starts over.
+        let start = turns.iter().rposition(|t| t.compaction.is_some());
+        let from = start.unwrap_or(0).max(last.saturating_sub(PACE));
+        if last - from < 3 {
+            return None;
+        }
+        let now = turns[last].total_tokens;
+        let grown = now.checked_sub(turns[from].total_tokens)?;
+        let room = session.context_limit.checked_sub(now)?;
+        let left = (room * (last - from)).checked_div(grown)?;
+        (left <= SOON).then_some(left)
+    }
+
     /// Match the blocks of a turn to those of the one before, or to ones that had left.
     fn place_blocks(
         &mut self,
@@ -328,6 +348,17 @@ mod tests {
     use super::*;
     use crate::analysis::finalize_session;
     use crate::demo::build_demo_session;
+
+    #[test]
+    fn the_pace_of_the_latest_turns_says_when_the_window_is_full() {
+        let mut s = build_demo_session();
+        assert_eq!(History::turns_left(&s), None, "just compacted");
+        s.turns.truncate(5);
+        // 116k in four turns, 37k left.
+        assert_eq!(History::turns_left(&s), Some(1));
+        s.context_limit = 10_000_000;
+        assert_eq!(History::turns_left(&s), None, "far away");
+    }
     use crate::model::TokenUsage;
     use chrono::Utc;
 
