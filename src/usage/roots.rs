@@ -239,7 +239,7 @@ fn has_ext(path: &Path, ext: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::usage::project::encode_project_dir;
+    use crate::usage::project::{encode_project_dir, listed_path};
     use std::fs;
 
     fn touch(path: PathBuf) {
@@ -250,7 +250,8 @@ mod tests {
     #[test]
     fn lists_every_source_and_flags_subagents() {
         let tmp = tempfile::tempdir().unwrap();
-        let r = SessionRoots::from_home(tmp.path());
+        let home = listed_path(tmp.path());
+        let r = SessionRoots::from_home(&home);
         let proj = r.claude_projects.join("-p");
         touch(proj.join("main.jsonl"));
         touch(proj.join("main/subagents/agent-a1.jsonl"));
@@ -286,7 +287,7 @@ mod tests {
             .with_extension("")
             .join("subagents/agent-only-here.jsonl");
         touch(agent.clone());
-        let project = tmp.path().join("app");
+        let project = home.join("app");
         fs::create_dir(&project).unwrap();
         let folder = r.claude_projects.join(encode_project_dir(&project));
         touch(folder.join("main.jsonl"));

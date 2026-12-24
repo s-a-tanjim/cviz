@@ -5,6 +5,15 @@ use crate::model::SourceKind;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+/// `dir` as listing the disk shows it. Windows may name the temporary directory in its short form,
+/// like `RUNNER~1`, which no transcript folder is named after.
+#[cfg(test)]
+pub(crate) fn listed_path(dir: &Path) -> PathBuf {
+    let full = dir.canonicalize().unwrap();
+    let plain = full.to_str().and_then(|p| p.strip_prefix(r"\\?\"));
+    plain.map_or(full.clone(), PathBuf::from)
+}
+
 /// Claude Code's directory name for a project path: every character that is not ASCII
 /// alphanumeric becomes `-` (applied per UTF-16 unit, as its JavaScript regex does).
 pub fn encode_project_dir(dir: &Path) -> String {
@@ -383,7 +392,7 @@ mod tests {
     #[test]
     fn a_renamed_directory_keeps_its_claude_sessions() {
         let tmp = tempfile::tempdir().unwrap();
-        let home = tmp.path();
+        let home = &listed_path(tmp.path());
         let new = home.join("cviz");
         fs::create_dir(&new).unwrap();
         let folder = home.join(".claude/projects").join(encode_project_dir(&new));
@@ -446,12 +455,10 @@ mod tests {
         assert_eq!((count(&all, &nested), count(&all, &dashed)), (1, 1));
     }
 
-    // Windows canonicalises to paths that nobody works in.
-    #[cfg(not(windows))]
     #[test]
     fn finds_the_directory_a_folder_is_named_after() {
         let tmp = tempfile::tempdir().unwrap();
-        let home = tmp.path().canonicalize().unwrap();
+        let home = listed_path(tmp.path());
         // `my` leads nowhere, `my.app v2` does.
         fs::create_dir_all(home.join("my").join("other")).unwrap();
         fs::create_dir_all(home.join("my.app v2").join("web")).unwrap();
