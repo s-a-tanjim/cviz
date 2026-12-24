@@ -4,14 +4,12 @@ A Rust CLI and interactive Ratatui TUI for visualizing, inspecting, linting, dif
 
 ## Features
 
-- **Home screen** — `cviz` on its own opens on the sessions of the current directory, reads the newest one in the background, and shows token usage and estimated cost over time, by project and by model.
-- **Sessions browser** — every Claude Code, Codex, Gemini CLI, Antigravity and OpenCode session on the machine, with search, sorting, grouping by project and a preview.
-- **5 Visualizations (Static CLI & Interactive TUI)**
-  1. **Overview & Waffle Grid** — Stacked budget bar, 100/200-cell proportional waffle grid, per-category token breakdown, estimated turn cost, heavy hitters, and alerts.
-  2. **Token Tree (`dust`/`ncdu` style)** — Hierarchical drill-down (`Category → Tool/MCP Server → Individual Block`) with inline proportional bars and duplicate/unused badges.
-  3. **Turn-by-Turn Waterfall Timeline** — Stacked growth bars across turns showing spikes, prompt cache hit ratios, cache-busting mutations, and compaction drops.
-  4. **Split-Pane Chronological Stream Inspector** — Ordered block stream with a divider where the cached prefix ends, search (`/`), filters (`f`), size/order sorting (`o`), and scrollable content preview.
-  5. **Context Health Linter & Turn Diff** — Detects duplicate file reads, unused MCP tool schemas, oversized outputs, cache-busting prefix mutations, error retry loops, and context saturation; diffs any two turns (`+` added, `-` compacted/removed, `~` mutated).
+- **Dev tools for the context window (TUI)** — `cviz` on its own opens on every Claude Code, Codex, Gemini CLI, Antigravity and OpenCode session on the machine, the current directory's first, with search, sorting and usage over time. Enter one to see:
+  1. **Context** — What is in the window at any turn, by category and MCP server, largest first, with the content, age and cost so far of each block. Blocks can be searched, filtered, copied, edited and removed.
+  2. **Turns** — What every request added, dropped and cost, how much came from the prompt cache, and why the cache was lost.
+  3. **History** — Every block the session ever held, for how long and at what total cost, including what a compaction dropped.
+  4. **Issues** — What cost the most over the whole session: lost caches, repeated reads, large outputs and unused tools, each with a way to its block.
+- **Static CLI** — `summary`, `tree`, `timeline`, `inspect`, `lint` and `diff` print the same analysis for scripts and pipes, or as `--json`.
 - **All Agent & API Formats Supported**
   - **Local transcripts (auto-discovered):** Claude Code (`~/.claude/projects`), Codex CLI (`~/.codex/sessions`), Gemini CLI (`~/.gemini/tmp`), Antigravity (`~/.gemini/antigravity/brain`), OpenCode, and `cviz` proxy captures.
   - **Raw API payloads (file or stdin):** Anthropic Messages API, OpenAI Chat Completions & Responses API, Google Gemini `generateContent`, and generic JSON/JSONL.
@@ -121,23 +119,22 @@ OPENAI_BASE_URL=http://127.0.0.1:8787/v1 codex
 GEMINI_API_BASE_URL=http://127.0.0.1:8787 gemini
 ```
 
-Useful flags: `-p/--port`, `--host`, `-u/--upstream` (`auto`, `anthropic`, `openai`, `gemini`, or a custom base URL such as `https://openrouter.ai/api`) and `-o/--output` (capture file; defaults to `~/.local/share/cviz/captures/`). Captures show up in `cviz sessions` and in the Sessions browser.
+Useful flags: `-p/--port`, `--host`, `-u/--upstream` (`auto`, `anthropic`, `openai`, `gemini`, or a custom base URL such as `https://openrouter.ai/api`) and `-o/--output` (capture file; defaults to `~/.local/share/cviz/captures/`). Captures show up in `cviz sessions` and on Home.
 
 ## Using the TUI
 
 The TUI goes from all sessions to one session to one block. `Enter` goes in, `Esc` goes back, and the top line says where you are.
 
 - **Home** lists every session on the machine, this directory's first, with a usage summary above and the selected session beside it. `u` opens usage by day, project and model. If the directory has no sessions, its closest parent with sessions is used, also for `cviz usage --here`. Sessions without any request are hidden and counted; `t` shows them. Sessions above 100 MB are not read until you open them, and opening one has to be confirmed because of the memory it may take.
-- **A session** has a strip on top that shows the context window at every turn (a turn is one API request). Marks below it show your messages (`·`), lost cache (`!`) and compactions (`↓`). Click or drag the strip, or press `[` `]`, to move through the session; everything below follows. The line under it says how full the window is, what this turn changed, how much came from the cache and what it cost. There are four tabs:
+- **A session** has a strip on top that shows the context window at every turn (a turn is one API request). Marks below it show your messages (`·`), lost cache (`!`) and compactions (`↓`). Click or drag the strip, or press `[` `]`, to move through the session; everything below follows. The line under it says how full the window is, what this turn changed, how much came from the cache and what it cost. When the window is filling up, it also says in about how many turns it will be full. There are four tabs:
   1. **Context**: what is in the window now, by category, largest first. The selected block or group is explained on the right: its content, when it entered, and what sending it has cost so far.
   2. **Turns**: every request under the message that caused it, with its size, change, cache share and cost. The pane beside it has the bill, why the cache was lost, and the blocks that came and went.
-  3. **History**: every block the session ever held, how long it stayed and what it cost in total. Search goes through the whole session, including what a compaction dropped. `g` adds blocks up by file and tool.
-  4. **Issues**: duplicate reads, unused tools, oversized blocks and other findings, each with a way to its block.
-
+  3. **History**: every block the session ever held, how long it stayed and what it cost in total. Search goes through the whole session, including what a compaction dropped. Thinking whose text was not recorded is one row. `g` adds blocks up by file and tool.
+  4. **Issues**: what cost the most over the whole session, such as lost caches, repeated reads, large outputs and unused tools, each with a way to its block. `a` switches to the findings about the selected turn.
 
 `cviz` without input starts on Home. With a file, `--demo`, piped input, `cviz watch` or `cviz proxy --tui` it starts in that session. `--limit` applies to every session opened from the TUI, `--turn` only to the one loaded at launch.
 
-Sessions opened from Home or Sessions are followed: when the agent writes to the file, new turns appear without moving you away from where you are, unless you were on the newest turn. Files above 16 MB, and sessions you edited, show "changed on disk" instead until you press `R`. `cviz watch` follows files of any size. If the file is removed or emptied, the last loaded copy stays on screen and the footer says so until the file is back.
+Sessions opened from Home are followed: when the agent writes to the file, new turns appear without moving you away from where you are, unless you were on the newest turn. Files above 16 MB, and sessions you edited, show "changed on disk" instead until you press `R`. `cviz watch` follows files of any size. If the file is removed or emptied, the last loaded copy stays on screen and the footer says so until the file is back.
 
 The context of a Claude Code or Codex session is rebuilt from its transcript, with one turn per request, and its total follows the size the API reported. What the transcript does not itemise (system prompt, tool schemas, attachments, reminders) appears as inferred blocks. `cviz proxy --tui` shows the real request instead. If the rebuilt blocks add up to much more than the API reported, they are scaled down, and a note says that the total is right but its split is estimated.
 
@@ -174,9 +171,9 @@ Buttons, lists, the strip and the usage chart can also be clicked; the wheel scr
 | | `<` / `>` | Compare with an earlier / later turn |
 | History | `/` | Search the whole session |
 | | `g` / `o` | Single blocks or by file and tool / sort by cost, size or age |
+| Issues | `a` | The whole session or the selected turn |
 
-`?` lists the rest. The previous layout, with seven views in one row, is still available with `--ui classic` or `CVIZ_UI=classic`.
-
+`?` lists the rest.
 
 ## Editing context
 
@@ -185,7 +182,7 @@ In the Context tab, select a block, then press `e` to edit or `x` to remove it. 
 - **Demo or opened file.** Edit the text of a system prompt, conversation message or tool result, or remove any selected block. The token estimates and analysis update for the in-memory session. Changes affect only the selected turn and last until you reload, open another session or quit.
 - **Live proxy** (`cviz proxy --tui`). Select a captured OpenAI Chat Completions, OpenAI Responses, or Anthropic Messages tool result. Save a replacement before the client sends the next request containing that result. The proxy matches the endpoint, client headers used for scoping, tool call ID and original text. Captures contain the request actually forwarded. Removing or clearing a result replaces its output text with `[output removed]` and preserves the tool response envelope. To undo an override, open the editor for that result, press `Ctrl+R`, then `Ctrl+S`. Overrides expire when the proxy exits.
 - **Live eligibility.** Outputs must be strings or a single text part with a unique call ID in the payload. Multipart results, Gemini requests and history held only on the provider are outside this first implementation. Earlier captures and the agent's transcript retain their original contents.
-- **Watch mode.** The Inspector follows the source file. To edit a snapshot, open that file with `cviz tui <file>`.
+- **Watch mode.** The session follows the source file. To edit a snapshot, open that file with `cviz tui <file>`.
 
 ## Development
 

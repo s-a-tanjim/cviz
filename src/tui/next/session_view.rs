@@ -191,7 +191,7 @@ fn draw_context(f: &mut Frame, app: &mut App, area: Rect) {
     }
     let block = app.context_block().map(|i| &turn.blocks[i]);
     if let Some(block) = block.filter(|_| app.context_zoomed()) {
-        app.hit_map.inspector_list = Some(area);
+        app.hit_map.next.filter_anchor = Some(area);
         draw_block(f, app, area, block);
         return;
     }
@@ -247,7 +247,7 @@ fn draw_blocks(f: &mut Frame, app: &mut App, area: Rect, turn: &Turn) {
         inner.height = inner.height.saturating_sub(1);
     }
     app.hit_map.next.list = Some(inner);
-    app.hit_map.inspector_list = Some(inner);
+    app.hit_map.next.filter_anchor = Some(inner);
     if view.rows.is_empty() {
         let lines = if app.inspector_search.is_empty() {
             message(

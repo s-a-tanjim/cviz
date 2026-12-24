@@ -4,8 +4,7 @@
 //! not change recomputes nothing. Results are `Arc`s: cheap to hold while `App` is mutated.
 
 use crate::analysis::{
-    BudgetStats, FlatTreeRow, LintContext, LintReport, TimelineRow, TreeNode, TurnDiff,
-    build_timeline,
+    BudgetStats, LintContext, LintReport, TimelineRow, TreeNode, TurnDiff, build_timeline,
 };
 use crate::history::History;
 use crate::insights::SessionIssue;
@@ -67,13 +66,10 @@ pub struct Derived {
     pub session_issues: Memo<Rev, Vec<SessionIssue>>,
     pub tool_usage: Memo<Rev, Session>,
     pub lint_context: Memo<Rev, LintContext>,
-    pub trajectory: Memo<(Rev, Option<usize>), Trajectory>,
     pub budget: Memo<(Rev, usize), BudgetStats>,
     pub lint: Memo<(Rev, usize), LintReport>,
     pub tree_root: Memo<(Rev, usize), TreeNode>,
-    pub tree_rows: Memo<(Rev, usize, u64), Vec<FlatTreeRow>>,
     pub diff: Memo<(Rev, usize, usize), TurnDiff>,
-    pub overview_order: Memo<(Rev, usize, bool), Vec<usize>>,
     pub filter_stats: Memo<(Rev, usize), Vec<FilterStat>>,
     pub haystacks: Memo<(Rev, usize), Vec<Haystack>>,
     pub inspector: Memo<(Rev, usize, InspectorFilter, String, bool, bool), InspectorView>,
@@ -152,47 +148,6 @@ pub fn tool_usage(session: &Session) -> Session {
     }
 }
 
-/// Series behind the braille graph, normalised to `0.0..=1.0`.
-pub struct Trajectory {
-    pub upper: Vec<f64>,
-    pub lower: Vec<f64>,
-    pub max_tokens: usize,
-}
-
-impl Trajectory {
-    /// Usage and cache-hit share per turn.
-    pub fn of_turns(timeline: &[TimelineRow], limit: usize) -> Self {
-        let limit = limit.max(1) as f64;
-        Self {
-            upper: timeline
-                .iter()
-                .map(|r| (r.total_tokens as f64 / limit).clamp(0.0, 1.0))
-                .collect(),
-            lower: timeline
-                .iter()
-                .map(|r| (r.cache_hit_pct / 100.0).clamp(0.0, 1.0))
-                .collect(),
-            max_tokens: timeline.iter().map(|r| r.total_tokens).max().unwrap_or(0),
-        }
-    }
-
-    /// Token profile and cache coverage per block, for single-turn snapshots.
-    pub fn of_blocks(blocks: &[ContextBlock]) -> Self {
-        let max_tokens = blocks.iter().map(|b| b.tokens).max().unwrap_or(0);
-        Self {
-            upper: blocks
-                .iter()
-                .map(|b| b.tokens as f64 / max_tokens.max(1) as f64)
-                .collect(),
-            lower: blocks
-                .iter()
-                .map(|b| if b.cached { 0.85 } else { 0.12 })
-                .collect(),
-            max_tokens,
-        }
-    }
-}
-
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct FilterStat {
     pub blocks: usize,
@@ -244,36 +199,16 @@ pub struct InspectorRow {
     pub hits: usize,
 }
 
-/// The Inspector's block list after filter, search and sort.
+/// A turn's blocks after filter, search and sort.
 #[derive(Debug, Default)]
 pub struct InspectorView {
     pub rows: Vec<InspectorRow>,
     pub total_hits: usize,
-    pub max_tokens: usize,
     /// Row index the cache-prefix divider is drawn above, in chronological order.
     pub boundary: Option<usize>,
 }
 
 impl InspectorView {
-    /// Lines the list occupies, including the cache divider.
-    pub fn visual_len(&self) -> usize {
-        self.rows.len() + usize::from(self.boundary.is_some())
-    }
-
-    /// Line on which a row is drawn.
-    pub fn visual_row(&self, row: usize) -> usize {
-        row + usize::from(self.boundary.is_some_and(|b| row >= b))
-    }
-
-    /// Row drawn on a line; `None` for the divider.
-    pub fn row_at(&self, visual: usize) -> Option<usize> {
-        match self.boundary {
-            Some(b) if visual == b => None,
-            Some(b) if visual > b => Some(visual - 1),
-            _ => Some(visual),
-        }
-    }
-
     pub fn build(
         turn: &Turn,
         filter: InspectorFilter,
@@ -312,11 +247,6 @@ impl InspectorView {
             .and_then(|b| rows.iter().position(|r| r.block > b));
         Self {
             total_hits: rows.iter().map(|r| r.hits).sum(),
-            max_tokens: rows
-                .iter()
-                .map(|r| turn.blocks[r.block].tokens)
-                .max()
-                .unwrap_or(0),
             boundary,
             rows,
         }

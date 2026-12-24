@@ -1,7 +1,7 @@
 //! Terminal setup/teardown and flicker-free frame output.
 
 use crate::tui::app::App;
-use crate::tui::draw;
+use crate::tui::next::draw;
 use anyhow::Result;
 use crossterm::cursor::Show;
 use crossterm::event::{

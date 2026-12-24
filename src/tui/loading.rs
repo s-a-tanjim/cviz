@@ -2,7 +2,7 @@
 
 use crate::demo::build_demo_session;
 use crate::parsers::InputFormat;
-use crate::tui::app::{ActiveTab, App, InspectorFilter, Place, StatusKind};
+use crate::tui::app::{App, InspectorFilter, Place, StatusKind};
 use crate::tui::background::{
     FileFollow, FileStamp, LiveFeed, LoadJob, LoadRequest, LoadedSession,
 };
@@ -94,11 +94,6 @@ impl App {
         self.auto_open = false;
     }
 
-    /// Whether this directory's newest session is about to be opened.
-    pub fn awaits_session(&self) -> bool {
-        self.preload.is_some() || self.auto_open
-    }
-
     pub fn is_preloading(&self, path: &Path) -> bool {
         self.preload.as_ref().is_some_and(|job| job.path == path)
     }
@@ -116,7 +111,7 @@ impl App {
         self.has_session() && self.session.source_path.as_deref() == Some(path)
     }
 
-    /// Open a session from Home or the browser: at once if it is in memory already.
+    /// Open a session from the list: at once if it is in memory already.
     pub fn open_summary(&mut self, path: &Path) {
         let found = self.library.find(path);
         let size = found.map_or(0, |s| s.size_bytes);
@@ -149,9 +144,9 @@ impl App {
         self.notify("Opened the built-in demo session");
     }
 
-    /// Go to the Overview of the session in memory; Esc leads back here.
+    /// Go to the session in memory; Esc leads back here.
     pub(super) fn show_session(&mut self) {
-        self.switch_tab(ActiveTab::Overview);
+        self.enter_place(Place::Session);
         self.next.session_shown();
     }
 
@@ -168,7 +163,6 @@ impl App {
         self.replace_session(loaded);
         self.session_open = true;
         self.edited_turns.clear();
-        self.forget_jumps();
         self.next.session_replaced();
         self.inspector_filter = InspectorFilter::All;
         self.inspector_search.clear();

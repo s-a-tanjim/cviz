@@ -1,6 +1,6 @@
 use crate::analysis::{
-    APPROXIMATE, DiffKind, Severity, all_expanded_ids, build_timeline, build_token_tree,
-    build_waffle_grid, compute_budget, diff_turns, flatten_tree, lint_session,
+    APPROXIMATE, DiffKind, Severity, build_timeline, build_token_tree, build_waffle_grid,
+    compute_budget, diff_turns, flatten_tree, lint_session,
 };
 use crate::model::{
     BlockCategory, DiscoveredSession, Session, Turn, format_bytes, format_delta, format_tokens,
@@ -261,8 +261,7 @@ pub fn render_tree(
     opts: RenderOpts,
 ) -> String {
     let root = build_token_tree(session, turn);
-    let expanded = all_expanded_ids(&root);
-    let rows = flatten_tree(&root, &expanded, min_tokens, max_depth);
+    let rows = flatten_tree(&root, min_tokens, max_depth);
 
     let mut out = String::new();
     out.push_str(&format!(

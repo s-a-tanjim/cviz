@@ -65,10 +65,6 @@ struct Cli {
     #[arg(long, global = true)]
     no_color: bool,
 
-    /// Layout of the interactive TUI [env: CVIZ_UI] [default: next]
-    #[arg(long, value_enum, global = true)]
-    ui: Option<tui::Ui>,
-
     #[command(subcommand)]
     command: Option<Commands>,
 }
@@ -216,16 +212,6 @@ impl From<CategoryArg> for BlockCategory {
     }
 }
 
-/// The flag wins over the environment.
-fn choose_ui(flag: Option<tui::Ui>, env: Option<String>) -> Result<tui::Ui> {
-    match (flag, env.as_deref()) {
-        (Some(ui), _) => Ok(ui),
-        (None, None | Some("")) => Ok(tui::Ui::default()),
-        (None, Some(name)) => tui::Ui::from_str(name, true)
-            .map_err(|_| anyhow::anyhow!("CVIZ_UI must be `classic` or `next`, not `{name}`")),
-    }
-}
-
 #[tokio::main]
 async fn main() -> Result<()> {
     let cli = Cli::parse();
@@ -290,7 +276,6 @@ async fn main() -> Result<()> {
                 tui::run_tui(tui::Launch {
                     session: Some(initial),
                     live: Some((rx, bound.to_string())),
-                    ui: choose_ui(cli.ui, std::env::var("CVIZ_UI").ok())?,
                     options: load_options,
                     edits,
                     ..Default::default()
@@ -318,7 +303,6 @@ async fn main() -> Result<()> {
             tui::run_tui(tui::Launch {
                 session: Some(initial),
                 watch: true,
-                ui: choose_ui(cli.ui, std::env::var("CVIZ_UI").ok())?,
                 options: load_options,
                 ..Default::default()
             })
@@ -431,7 +415,6 @@ async fn main() -> Result<()> {
                 .transpose()?;
             tui::run_tui(tui::Launch {
                 session,
-                ui: choose_ui(cli.ui, std::env::var("CVIZ_UI").ok())?,
                 options: load_options,
                 ..Default::default()
             })
@@ -461,7 +444,6 @@ async fn main() -> Result<()> {
                     .transpose()?;
                 tui::run_tui(tui::Launch {
                     session,
-                    ui: choose_ui(cli.ui, std::env::var("CVIZ_UI").ok())?,
                     options: load_options,
                     ..Default::default()
                 })
@@ -740,274 +722,6 @@ mod tests {
         assert_eq!(cxs.turns.len(), 1);
     }
 
-    #[test]
-    fn tui_renders_all_five_tabs_and_modals_without_panicking() {
-        use crate::tui::app::{ActiveTab, App};
-        use ratatui::Terminal;
-        use ratatui::backend::TestBackend;
-
-        let sess = build_demo_session();
-        let mut app = App::new(sess, Some("127.0.0.1:8787".to_string()), Some(4));
-
-        for (w, h) in [(120, 36), (80, 24), (160, 48), (200, 60), (20, 6), (3, 2)] {
-            let backend = TestBackend::new(w, h);
-            let mut terminal = Terminal::new(backend).unwrap();
-
-            for tab in ActiveTab::ALL {
-                app.tab = tab;
-                terminal
-                    .draw(|f| crate::tui::ui::draw(f, &mut app))
-                    .unwrap();
-            }
-            app.show_help = true;
-            terminal
-                .draw(|f| crate::tui::ui::draw(f, &mut app))
-                .unwrap();
-            app.show_help = false;
-            app.start_loading("/no/such/file".into(), "a session");
-            terminal
-                .draw(|f| crate::tui::ui::draw(f, &mut app))
-                .unwrap();
-            app.loading = None;
-            app.tab = ActiveTab::Inspector;
-            app.open_filter_picker();
-            terminal
-                .draw(|f| crate::tui::ui::draw(f, &mut app))
-                .unwrap();
-            app.filter_picker = None;
-        }
-    }
-
-    #[test]
-    fn tui_mouse_clicks_and_scroll_work_across_all_views() {
-        use crate::tui::app::{
-            ActiveTab, App, ClickAction, InspectorFilter, LintDiffFocus, OverviewFocus,
-        };
-        use crate::tui::handle_mouse;
-        use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
-        use ratatui::Terminal;
-        use ratatui::backend::TestBackend;
-
-        let click = |col: u16, row: u16| MouseEvent {
-            kind: MouseEventKind::Down(MouseButton::Left),
-            column: col,
-            row,
-            modifiers: KeyModifiers::NONE,
-        };
-        let scroll = |col: u16, row: u16, down: bool| MouseEvent {
-            kind: if down {
-                MouseEventKind::ScrollDown
-            } else {
-                MouseEventKind::ScrollUp
-            },
-            column: col,
-            row,
-            modifiers: KeyModifiers::NONE,
-        };
-
-        let find_btn = |app: &App, target: ClickAction| {
-            app.hit_map
-                .buttons
-                .iter()
-                .find(|(_, a)| *a == target)
-                .map(|(r, _)| *r)
-                .unwrap_or_else(|| panic!("missing hitbox for {target:?}"))
-        };
-
-        let read_rect_text = |term: &Terminal<TestBackend>, r: ratatui::layout::Rect| -> String {
-            let buf = term.backend().buffer();
-            let mut s = String::new();
-            for x in r.x..r.x + r.width {
-                s.push_str(buf[(x, r.y)].symbol());
-            }
-            s
-        };
-
-        let mut sess = build_demo_session();
-        // Give the preview something to scroll
-        sess.turns[3].blocks[2].content = "line\n".repeat(200).into();
-        let mut app = App::new(sess, Some("127.0.0.1:8787".to_string()), Some(4));
-        let mut terminal = Terminal::new(TestBackend::new(130, 38)).unwrap();
-
-        // Draw Overview and verify top-bar tab pills match rendered cells and switch tabs
-        terminal
-            .draw(|f| crate::tui::ui::draw(f, &mut app))
-            .unwrap();
-        for tab in ActiveTab::ALL {
-            let rect = find_btn(&app, ClickAction::SwitchTab(tab));
-            let rendered = read_rect_text(&terminal, rect);
-            assert!(
-                rendered.contains(tab.short_label()),
-                "expected {:?} at {rect:?}, got {rendered:?}",
-                tab.short_label()
-            );
-            handle_mouse(&mut app, click(rect.x + 1, rect.y));
-            assert_eq!(app.tab, tab);
-            terminal
-                .draw(|f| crate::tui::ui::draw(f, &mut app))
-                .unwrap();
-        }
-
-        // Verify the turn stepper in top bar
-        let prev_btn = find_btn(&app, ClickAction::PrevTurn);
-        let next_btn = find_btn(&app, ClickAction::NextTurn);
-        assert_eq!(app.active_turn_idx, 3);
-        handle_mouse(&mut app, click(prev_btn.x + 1, prev_btn.y));
-        assert_eq!(app.active_turn_idx, 2);
-        handle_mouse(&mut app, click(next_btn.x + 1, next_btn.y));
-        assert_eq!(app.active_turn_idx, 3);
-
-        // Overview: verify border toggle button aligns with buffer, click Braille graph, click & 2x-click Heavy Hitters
-        app.tab = ActiveTab::Overview;
-        terminal
-            .draw(|f| crate::tui::ui::draw(f, &mut app))
-            .unwrap();
-
-        let waffle_btn = find_btn(&app, ClickAction::OverviewToggleWaffle);
-        let rendered_waffle = read_rect_text(&terminal, waffle_btn);
-        assert!(
-            rendered_waffle.trim() == "w waffle",
-            "expected 'w waffle' at {waffle_btn:?}, got {rendered_waffle:?}"
-        );
-        assert!(app.overview_show_waffle);
-        handle_mouse(&mut app, click(waffle_btn.x + 1, waffle_btn.y));
-        assert!(!app.overview_show_waffle);
-        terminal
-            .draw(|f| crate::tui::ui::draw(f, &mut app))
-            .unwrap();
-
-        // Click right edge of Braille trajectory graph -> scrubs to last turn
-        let graph_rect = app.hit_map.graph_area.expect("braille graph hitbox");
-        handle_mouse(
-            &mut app,
-            click(graph_rect.x + graph_rect.width - 1, graph_rect.y + 1),
-        );
-        assert_eq!(app.active_turn_idx, app.session.turns.len() - 1);
-
-        // Return to turn 4 and test Heavy Hitters single-click select + double-click jump to Inspector
-        app.set_turn(3);
-        terminal
-            .draw(|f| crate::tui::ui::draw(f, &mut app))
-            .unwrap();
-        let heavy_rect = app.hit_map.overview_heavy_list.unwrap();
-        let expected_blk = app.overview_order()[1];
-        handle_mouse(&mut app, click(heavy_rect.x + 4, heavy_rect.y + 1));
-        assert_eq!(app.overview_focus, OverviewFocus::HeavyHitters);
-        assert_eq!(app.overview_heavy_selected, 1);
-        assert_eq!(app.tab, ActiveTab::Overview);
-        handle_mouse(&mut app, click(heavy_rect.x + 4, heavy_rect.y + 1));
-        assert_eq!(app.tab, ActiveTab::Inspector);
-        assert_eq!(app.selected_block(), Some(expected_blk));
-
-        // Overview: double-click on Category row filters Inspector by that category
-        app.tab = ActiveTab::Overview;
-        app.last_click = None;
-        terminal
-            .draw(|f| crate::tui::ui::draw(f, &mut app))
-            .unwrap();
-        let cat_rect = app.hit_map.overview_cat_list.unwrap();
-        let first_cat = app.budget().unwrap().categories[0].category;
-        handle_mouse(&mut app, click(cat_rect.x + 2, cat_rect.y));
-        assert_eq!(app.overview_focus, OverviewFocus::Categories);
-        handle_mouse(&mut app, click(cat_rect.x + 2, cat_rect.y));
-        assert_eq!(app.tab, ActiveTab::Inspector);
-        assert_eq!(
-            app.inspector_filter,
-            InspectorFilter::from_category(first_cat)
-        );
-
-        // Inspector: click Filter, Sort, block row, and scroll preview independently
-        terminal
-            .draw(|f| crate::tui::ui::draw(f, &mut app))
-            .unwrap();
-        let filter_btn = find_btn(&app, ClickAction::InspectorOpenFilter);
-        let rendered_filter = read_rect_text(&terminal, filter_btn);
-        assert!(
-            rendered_filter.trim().starts_with("f "),
-            "expected 'f ...' at {filter_btn:?}, got {rendered_filter:?}"
-        );
-        handle_mouse(&mut app, click(filter_btn.x + 1, filter_btn.y));
-        assert!(app.filter_picker.is_some());
-        terminal
-            .draw(|f| crate::tui::ui::draw(f, &mut app))
-            .unwrap();
-        // One click on a row of the popup applies that filter
-        let filter_list = app.hit_map.filter_list.unwrap();
-        let errors_row = InspectorFilter::ALL
-            .iter()
-            .position(|f| *f == InspectorFilter::Errors)
-            .unwrap() as u16;
-        handle_mouse(
-            &mut app,
-            click(filter_list.x + 2, filter_list.y + errors_row),
-        );
-        assert_eq!(app.inspector_filter, InspectorFilter::Errors);
-        assert!(app.filter_picker.is_none());
-
-        let sort_btn = find_btn(&app, ClickAction::InspectorToggleSort);
-        let was_sort_size = app.inspector_sort_by_size;
-        handle_mouse(&mut app, click(sort_btn.x + 1, sort_btn.y));
-        assert_ne!(app.inspector_sort_by_size, was_sort_size);
-        app.inspector_sort_by_size = false;
-        app.inspector_filter = InspectorFilter::All;
-        terminal
-            .draw(|f| crate::tui::ui::draw(f, &mut app))
-            .unwrap();
-
-        let insp_list = app.hit_map.inspector_list.unwrap();
-        let insp_preview = app.hit_map.inspector_preview.unwrap();
-        // Rows below the optional cache boundary divider are drawn one line lower
-        let target_block = 2usize;
-        let view = app.inspector_view();
-        handle_mouse(
-            &mut app,
-            click(
-                insp_list.x + 3,
-                insp_list.y + view.visual_row(target_block) as u16,
-            ),
-        );
-        assert_eq!(app.inspector_selected, target_block);
-        handle_mouse(
-            &mut app,
-            scroll(insp_preview.x + 2, insp_preview.y + 2, true),
-        );
-        assert_eq!(app.inspector_scroll, 3);
-        assert_eq!(app.inspector_selected, target_block); // preview scroll did not move block selection!
-
-        // Lint & Diff: click Diff pane focuses Diff and clicks the earlier baseline
-        app.tab = ActiveTab::LintDiff;
-        terminal
-            .draw(|f| crate::tui::ui::draw(f, &mut app))
-            .unwrap();
-        assert_eq!(app.lint_diff_focus, LintDiffFocus::Lint);
-        let diff_list = app.hit_map.diff_list.unwrap();
-        handle_mouse(&mut app, click(diff_list.x + 3, diff_list.y));
-        assert_eq!(app.lint_diff_focus, LintDiffFocus::Diff);
-        let base_prev = find_btn(&app, ClickAction::DiffFromPrev);
-        let old_base = app.diff_from_turn_idx;
-        handle_mouse(&mut app, click(base_prev.x + 1, base_prev.y));
-        assert_eq!(app.diff_from_turn_idx, old_base.saturating_sub(1));
-
-        // Help modal opens on ? click and closes on outside click
-        let help_btn = find_btn(&app, ClickAction::ToggleHelp);
-        handle_mouse(&mut app, click(help_btn.x + 1, help_btn.y));
-        assert!(app.show_help);
-        terminal
-            .draw(|f| crate::tui::ui::draw(f, &mut app))
-            .unwrap();
-        handle_mouse(&mut app, click(0, 0));
-        assert!(!app.show_help);
-
-        // Popups close on their button too
-        app.toggle_help();
-        terminal
-            .draw(|f| crate::tui::ui::draw(f, &mut app))
-            .unwrap();
-        let close_btn = find_btn(&app, ClickAction::CloseModal);
-        handle_mouse(&mut app, click(close_btn.x + 1, close_btn.y));
-        assert!(!app.show_help);
-    }
-
     #[tokio::test]
     async fn live_proxy_forwards_streams_and_writes_capture_jsonl() {
         use axum::Router;
@@ -1087,7 +801,7 @@ mod tests {
         assert_eq!(body["received"], request);
         let mut app = tui::app::App::new(live_sess, Some(proxy_addr.to_string()), None);
         app.proxy_edits = Some(edits);
-        app.jump_to_category_in_inspector(BlockCategory::ToolResult);
+        app.select_first(BlockCategory::ToolResult);
         app.open_editor(true);
         app.editor_key(crossterm::event::KeyCode::Enter.into());
         let next: serde_json::Value = send().await.unwrap().json().await.unwrap();
