@@ -1,6 +1,7 @@
 use crate::model::{
     BlockCategory, ContextBlock, Session, SourceKind, TokenUsage, Turn, truncate_str,
 };
+use crate::parsers::anthropic::IMAGE_TOKENS;
 use crate::parsers::{
     classify_tool_group, extract_command_preview, extract_file_path, infer_title_from_blocks,
     value_to_text,
@@ -291,6 +292,9 @@ pub(crate) fn parse_responses_item(
                 let text = extract_openai_content_text(content);
                 if !text.trim().is_empty() {
                     push_text_role_block(role, text, model, out);
+                    if let Some(b) = out.last_mut() {
+                        b.tokens += count_images(content) * IMAGE_TOKENS;
+                    }
                 }
             }
         }
@@ -305,10 +309,16 @@ pub(crate) fn parse_responses_item(
                         .join("\n")
                 })
                 .filter(|s| !s.is_empty())
+                .or_else(|| {
+                    let content = item.get("content").filter(|c| !c.is_null())?;
+                    Some(extract_openai_content_text(content)).filter(|s| !s.is_empty())
+                })
                 .unwrap_or_else(|| {
-                    item.get("content")
-                        .map(value_to_text)
-                        .unwrap_or_else(|| "[encrypted reasoning]".to_string())
+                    let sealed = item.get("encrypted_content").and_then(|c| c.as_str());
+                    match sealed {
+                        Some(c) => format!("[encrypted reasoning, {} bytes]", c.len()),
+                        None => "[encrypted reasoning]".to_string(),
+                    }
                 });
             let mut b = ContextBlock::new(
                 BlockCategory::Thinking,
@@ -383,7 +393,8 @@ pub(crate) fn parse_responses_item(
                 "tool",
                 format!("{tool_name}{detail}"),
                 output_text.clone(),
-                count_tokens(&output_text, model).max(1),
+                count_tokens(&output_text, model).max(1)
+                    + item.get("output").map_or(0, count_images) * IMAGE_TOKENS,
             );
             b.source_group = Some(classify_tool_group(&tool_name));
             b.tool_name = Some(tool_name);
@@ -428,6 +439,18 @@ fn push_text_role_block(role: &str, text: String, model: &str, out: &mut Vec<Con
     out.push(b);
 }
 
+fn is_image(part: &Value) -> bool {
+    matches!(
+        part.get("type").and_then(|t| t.as_str()),
+        Some("input_image" | "image_url" | "output_image")
+    )
+}
+
+fn count_images(content: &Value) -> usize {
+    let parts = content.as_array();
+    parts.map_or(0, |parts| parts.iter().filter(|p| is_image(p)).count())
+}
+
 pub(crate) fn extract_openai_content_text(v: &Value) -> String {
     match v {
         Value::Null => String::new(),
@@ -435,6 +458,10 @@ pub(crate) fn extract_openai_content_text(v: &Value) -> String {
         Value::Array(arr) => arr
             .iter()
             .map(|p| {
+                if is_image(p) {
+                    // A data URL is not text the model reads, and can be megabytes long.
+                    return "[image]".to_string();
+                }
                 p.get("text")
                     .or_else(|| p.get("output_text"))
                     .or_else(|| p.get("input_text"))

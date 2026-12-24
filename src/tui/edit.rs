@@ -1,5 +1,6 @@
+use super::Ui;
 use super::app::App;
-use super::theme::{BORDER_FOCUS, btop_block};
+use super::theme::panel;
 use crate::analysis::finalize_session;
 use crate::model::{BlockCategory, hash_str, truncate_str};
 use crate::proxy_edits::ToolTarget;
@@ -7,7 +8,8 @@ use crate::tokenizer::count_tokens;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
-use ratatui::widgets::{Clear, Paragraph, Wrap};
+use ratatui::widgets::{Clear, Paragraph};
+use std::sync::Arc;
 use unicode_width::UnicodeWidthStr;
 
 const REMOVED_OUTPUT: &str = "[output removed]";
@@ -26,17 +28,31 @@ pub struct BlockEditor {
 }
 
 impl App {
+    /// Nothing went wrong, so `next` doesn't let this push the key hints away.
+    fn refuse_edit(&mut self, why: &str, short: &str) {
+        match self.ui {
+            Ui::Classic => self.notify_error(why),
+            Ui::Next => self.notify(short),
+        }
+    }
+
     pub fn open_editor(&mut self, removing: bool) {
         self.search_input_active = false;
-        let blocks = self.filtered_inspector_blocks();
-        let Some(block) = blocks.get(self.inspector_selected.min(blocks.len().saturating_sub(1)))
+        let session = Arc::clone(&self.session);
+        let Some(block) = self
+            .selected_block()
+            .and_then(|i| session.turns.get(self.active_turn_idx)?.blocks.get(i))
         else {
             return;
         };
-        let (destination, text) = if let Some(edits) = &self.proxy_edits {
+        let (destination, text) = if let Some(edits) = &self.proxy_edits
+            && self.live_label.is_some()
+        {
             let Some(target) = &block.live_target else {
-                self.status_message =
-                    Some("Live editing requires a text tool result with a unique call ID.".into());
+                self.refuse_edit(
+                    "Only text tool results can be edited live",
+                    "Only tool results can change",
+                );
                 return;
             };
             let text = edits
@@ -45,8 +61,9 @@ impl App {
             (Destination::Proxy(target.clone()), text)
         } else {
             if self.live_label.is_some() {
-                self.status_message = Some(
-                    "Watch mode follows the file. Open it in the TUI to edit a snapshot.".into(),
+                self.refuse_edit(
+                    "Not editable in watch mode; use `cviz <file>`",
+                    "Read-only while watching",
                 );
                 return;
             }
@@ -59,10 +76,8 @@ impl App {
                         | BlockCategory::ToolResult
                 )
             {
-                self.status_message = Some(
-                    "Edit a message, system prompt or tool result. Use x to remove this block."
-                        .into(),
-                );
+                let why = "Not editable; x removes it";
+                self.refuse_edit(why, why);
                 return;
             }
             (
@@ -70,7 +85,7 @@ impl App {
                     turn: self.active_turn_idx,
                     block: block.index,
                 },
-                block.content.clone(),
+                block.content.to_string(),
             )
         };
         self.editor = Some(BlockEditor {
@@ -152,26 +167,26 @@ impl App {
                 };
                 if let Some(edits) = &self.proxy_edits {
                     edits.set(target, text);
-                    self.status_message =
-                        Some("Saved for future matching requests in this proxy run.".into());
+                    self.notify("Saved for matching future requests");
                 }
             }
             Destination::Snapshot { turn, block } => {
-                let turn_data = &mut self.session.turns[turn];
+                let session = Arc::make_mut(&mut self.session);
+                let turn_data = &mut session.turns[turn];
                 if editor.removing {
                     turn_data.blocks.remove(block);
                 } else {
                     let b = &mut turn_data.blocks[block];
-                    if b.content == editor.text {
+                    if *b.content == *editor.text {
                         return;
                     }
-                    b.content = editor.text;
+                    b.content = editor.text.into();
                     b.chars = b.content.chars().count();
                     b.content_hash = hash_str(&b.content);
                     b.id = format!("{:016x}", b.content_hash);
                     b.tokens = count_tokens(
                         &b.content,
-                        turn_data.model.as_deref().unwrap_or(&self.session.model),
+                        turn_data.model.as_deref().unwrap_or(&session.model),
                     );
                     if matches!(
                         b.category,
@@ -181,17 +196,18 @@ impl App {
                     }
                 }
                 turn_data.usage = None;
+                turn_data.size_hint = None;
                 turn_data.raw_request_bytes = None;
-                finalize_session(&mut self.session);
+                finalize_session(session);
+                self.session_changed();
                 self.edited_turns.insert(turn);
                 let old_selection = self.inspector_selected;
                 self.set_turn(turn);
-                let visible = self.filtered_inspector_blocks();
-                self.inspector_selected = visible
-                    .iter()
-                    .position(|b| b.index == block)
-                    .unwrap_or_else(|| old_selection.min(visible.len().saturating_sub(1)));
-                self.status_message = Some(format!("Edited turn {} in memory.", turn + 1));
+                let view = self.inspector_view();
+                let row = view.rows.iter().position(|r| r.block == block);
+                self.inspector_selected =
+                    row.unwrap_or(old_selection.min(view.rows.len().saturating_sub(1)));
+                self.notify(format!("Edited turn {} in memory", turn + 1));
             }
         }
     }
@@ -238,6 +254,22 @@ impl BlockEditor {
                 .map_or(line.len(), |(i, _)| i);
     }
 
+    /// Keys and what they do.
+    pub fn hints(&self) -> &'static [(&'static str, &'static str)] {
+        match (self.removing, &self.destination) {
+            (true, _) => &[("Enter", "confirm"), ("Esc", "cancel")],
+            (false, Destination::Snapshot { .. }) => {
+                &[("Ctrl-s", "save"), ("Esc", "cancel"), ("Ctrl-u", "clear")]
+            }
+            (false, Destination::Proxy(_)) => &[
+                ("Ctrl-s", "save"),
+                ("Esc", "cancel"),
+                ("Ctrl-u", "clear"),
+                ("Ctrl-r", "restore original"),
+            ],
+        }
+    }
+
     pub fn draw(&self, frame: &mut Frame, area: Rect) {
         frame.render_widget(Clear, area);
         let live = matches!(self.destination, Destination::Proxy(_));
@@ -247,24 +279,12 @@ impl BlockEditor {
             (false, true) => "Edit tool output for future matching requests",
             (false, false) => "Edit block in this in-memory turn",
         };
-        let block = btop_block(None, action, BORDER_FOCUS, true);
+        let block = panel(action, true);
         let inner = block.inner(area);
         frame.render_widget(block, area);
-        let [title, body, keys] = Layout::vertical([
-            Constraint::Length(1),
-            Constraint::Min(1),
-            Constraint::Length(2),
-        ])
-        .areas(inner);
+        let [title, body] =
+            Layout::vertical([Constraint::Length(1), Constraint::Min(1)]).areas(inner);
         frame.render_widget(Paragraph::new(self.label.as_str()), title);
-        let hint = if self.removing {
-            "Enter confirm · Esc cancel"
-        } else if live {
-            "Ctrl+S save · Ctrl+U clear · Ctrl+R restore original · Esc cancel"
-        } else {
-            "Ctrl+S save · Ctrl+U clear · Esc cancel"
-        };
-        frame.render_widget(Paragraph::new(hint).wrap(Wrap { trim: false }), keys);
         let before = &self.text[..self.cursor];
         let row = before.bytes().filter(|&b| b == b'\n').count();
         let col = before[self.line_start()..].width();

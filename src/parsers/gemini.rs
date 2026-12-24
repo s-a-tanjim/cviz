@@ -1,6 +1,7 @@
 use crate::model::{
     BlockCategory, ContextBlock, Session, SourceKind, TokenUsage, Turn, truncate_str,
 };
+use crate::parsers::gaps::{Gaps, add_gap_blocks};
 use crate::parsers::{
     InputFormat, classify_tool_group, extract_command_preview, extract_file_path,
     infer_title_from_blocks, parse_rfc3339, value_to_text,
@@ -8,6 +9,14 @@ use crate::parsers::{
 use crate::tokenizer::{count_tokens, model_context_limit};
 use anyhow::{Result, bail};
 use serde_json::Value;
+
+const GAPS: Gaps = Gaps {
+    fixed_label: "system prompt, tools and unrecorded context (inferred from API usage)",
+    fixed_text: "Antigravity transcripts do not record the system prompt, the tool schemas and much of the context.\n\
+         Token count inferred from the gap between the API-reported prompt and the recorded messages.\n\
+         Tip: run `cviz proxy --tui` to inspect a real request.",
+    rest_text: "The API counted these tokens on top of the recorded messages.",
+};
 
 /// Parse Google Gemini `generateContent` API JSON.
 pub fn parse_gemini_api_json(root: &Value, fallback_name: &str) -> Result<Session> {
@@ -340,6 +349,9 @@ fn parse_gemini_jsonl(trimmed: &str, fallback_name: &str, source: SourceKind) ->
     let mut model = "gemini-2.5-pro".to_string();
     let mut running_blocks: Vec<ContextBlock> = Vec::new();
     let mut turns: Vec<Turn> = Vec::new();
+    // Antigravity counts tokens in the records themselves: the newest count, and how many blocks
+    // were there before its answer.
+    let mut counted: Option<(TokenUsage, usize)> = None;
 
     for line in trimmed.lines() {
         let line = line.trim();
@@ -370,6 +382,10 @@ fn parse_gemini_jsonl(trimmed: &str, fallback_name: &str, source: SourceKind) ->
             .or_else(|| v.get("type"))
             .and_then(|r| r.as_str())
             .unwrap_or("user");
+
+        if let Some(usage) = parse_antigravity_usage(&v) {
+            counted = Some((usage, running_blocks.len()));
+        }
 
         // Handle Gemini `parts`
         if let Some(parts) = v.get("parts").and_then(|p| p.as_array()) {
@@ -437,7 +453,21 @@ fn parse_gemini_jsonl(trimmed: &str, fallback_name: &str, source: SourceKind) ->
         let mut turn = Turn::new(1);
         turn.model = Some(model.clone());
         turn.blocks = running_blocks;
+        let title = infer_title_from_blocks(&turn.blocks, fallback_name);
+        if let Some((usage, prompt_len)) = counted {
+            turn.usage = Some(usage);
+            add_gap_blocks(std::slice::from_mut(&mut turn), &[prompt_len], &GAPS);
+        }
         turns.push(turn);
+        return Ok(Session {
+            id: format!("gemini-{fallback_name}"),
+            title,
+            source,
+            source_path: None,
+            context_limit: model_context_limit(&model),
+            model,
+            turns,
+        });
     }
 
     let title = turns
@@ -604,6 +634,20 @@ pub(crate) fn parse_gemini_usage(v: Option<&Value>) -> Option<TokenUsage> {
         cache_read_tokens: cached,
         cache_write_tokens: 0,
         reasoning_tokens: reasoning,
+    })
+}
+
+/// `input_tokens` leaves out what came from the cache.
+fn parse_antigravity_usage(record: &Value) -> Option<TokenUsage> {
+    let get = |key: &str| record.get(key).and_then(Value::as_u64).unwrap_or(0) as usize;
+    let cached = get("cache_read_tokens");
+    let input = get("input_tokens") + cached;
+    (input > 0).then(|| TokenUsage {
+        input_tokens: input,
+        output_tokens: get("output_tokens"),
+        cache_read_tokens: cached,
+        cache_write_tokens: 0,
+        reasoning_tokens: 0,
     })
 }
 

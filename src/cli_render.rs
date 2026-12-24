@@ -1,12 +1,14 @@
 use crate::analysis::{
-    DiffKind, Severity, all_expanded_ids, build_timeline, build_token_tree, build_waffle_grid,
-    compute_budget, diff_turns, flatten_tree, lint_session,
+    APPROXIMATE, DiffKind, Severity, all_expanded_ids, build_timeline, build_token_tree,
+    build_waffle_grid, compute_budget, diff_turns, flatten_tree, lint_session,
 };
 use crate::model::{
     BlockCategory, DiscoveredSession, Session, Turn, format_bytes, format_delta, format_tokens,
     truncate_str,
 };
-use chrono::Utc;
+use crate::usage::project::display_path;
+use crate::usage::stats::{DayStat, Scope, UsageStats};
+use chrono::{Datelike, Utc};
 use owo_colors::OwoColorize;
 use std::io::IsTerminal;
 
@@ -121,6 +123,9 @@ pub fn render_summary(session: &Session, turn: &Turn, opts: RenderOpts) -> Strin
         ),
         budget.cache_hit_pct,
     ));
+    if budget.approximate {
+        out.push_str(&format!("{APPROXIMATE}\n"));
+    }
     out.push_str(&format!("[{bar}]\n\n"));
 
     // 100-Cell Waffle Grid (20 cols x 5 rows, 1% per cell) side-by-side with Category Breakdown
@@ -676,7 +681,7 @@ pub fn render_diff(from: &Turn, to: &Turn, opts: RenderOpts) -> String {
         diff.to_turn
     ));
     out.push_str(&format!(
-        "Tokens: {} → {} ({})  |  Unchanged: {} ({} blocks)  |  +{} added  |  -{} removed\n\n",
+        "Tokens: {} → {} ({})  |  Unchanged: {} ({} blocks)  |  +{} added  |  -{} removed  |  {} changed\n\n",
         format_tokens(diff.tokens_before),
         paint_bold(&format_tokens(diff.tokens_after), opts.color),
         paint_rgb(
@@ -696,6 +701,7 @@ pub fn render_diff(from: &Turn, to: &Turn, opts: RenderOpts) -> String {
         diff.unchanged_blocks,
         format_tokens(diff.added_tokens),
         format_tokens(diff.removed_tokens),
+        format_delta(diff.mutated_delta),
     ));
 
     if diff.entries.is_empty() {
@@ -805,4 +811,179 @@ pub fn human_age(secs: i64) -> String {
     } else {
         format!("{}d ago", secs / 86_400)
     }
+}
+
+/// Render `cviz usage`: totals, daily bar chart, then top projects, models and agents.
+pub fn render_usage(stats: &UsageStats, opts: RenderOpts) -> String {
+    let c = opts.color;
+    let tok = |n: u64| format_tokens(n as usize);
+    let scope = match &stats.filter.scope {
+        Scope::All => "all projects".to_string(),
+        Scope::Project(root) => display_path(root),
+    };
+    let mut out = format!(
+        "{}  {}\n\n",
+        paint_bold("USAGE", c),
+        paint_dim(&format!("{scope}  |  {} to {}", stats.from, stats.to), c)
+    );
+    if stats.totals.api_calls == 0 && stats.totals.sessions == 0 {
+        out.push_str(match stats.filter.scope {
+            Scope::Project(_) => {
+                "No agent activity in this range. Try `--all-time` or drop `--here`.\n"
+            }
+            Scope::All => "No agent activity in this range. Try `--all-time`.\n",
+        });
+        return out;
+    }
+
+    let t = &stats.totals;
+    out.push_str(&format!(
+        "Tokens: {}   Est. cost: {}   Sessions: {}   Requests: {}   Prompts: {}   Active days: {}/{}\n",
+        paint_bold(&tok(t.tokens.total()), c),
+        paint_rgb(&format!("${:.2}", t.cost_usd), (95, 215, 135), c),
+        t.sessions,
+        t.api_calls,
+        t.user_prompts,
+        stats.active_days,
+        stats.daily.len(),
+    ));
+    out.push_str(&format!(
+        "{}\n\n",
+        paint_dim(
+            &format!(
+                "input {}  |  cache write {}  |  cache read {}  |  output {}  |  cache hit {:.1}%",
+                tok(t.tokens.input),
+                tok(t.tokens.cache_write),
+                tok(t.tokens.cache_read),
+                tok(t.tokens.output),
+                t.tokens.cache_hit_pct(),
+            ),
+            c
+        )
+    ));
+
+    out.push_str(&usage_chart(&stats.daily, opts));
+
+    let name_width = opts.width.saturating_sub(44).clamp(24, 48);
+    let mut table = |title: &str, rows: Vec<(String, &crate::usage::stats::Totals, String)>| {
+        out.push_str(&format!(
+            "\n{} {}\n",
+            paint_bold(&format!("{title:<name_width$}"), c),
+            paint_dim(
+                &format!("{:>9} {:>10} {:>8}", "tokens", "cost", "sessions"),
+                c
+            )
+        ));
+        for (name, t, note) in rows {
+            let name = truncate_str(&name, name_width - 2);
+            let row = format!(
+                "  {:<w$} {:>9} {:>10} {:>8}  {}",
+                name,
+                tok(t.tokens.total()),
+                format!("${:.2}", t.cost_usd),
+                t.sessions,
+                paint_dim(&note, c),
+                w = name_width - 2,
+            );
+            out.push_str(row.trim_end());
+            out.push('\n');
+        }
+    };
+    if stats.filter.scope == Scope::All {
+        let now = Utc::now();
+        let rows = stats.projects.iter().take(10).map(|p| {
+            let age = human_age((now - p.last_active).num_seconds().max(0));
+            (p.label.clone(), &p.totals, age)
+        });
+        table("Top projects", rows.collect());
+    }
+    let rows = stats.models.iter();
+    table(
+        "By model",
+        rows.map(|m| (m.model.clone(), &m.totals, String::new()))
+            .collect(),
+    );
+    let rows = stats.sources.iter();
+    table(
+        "By agent",
+        rows.map(|s| (s.source.to_string(), &s.totals, String::new()))
+            .collect(),
+    );
+
+    let mut highlights = Vec::new();
+    if let Some(d) = &stats.busiest_day {
+        highlights.push(format!(
+            "Busiest day      {}  {} tokens, ${:.2}",
+            d.date,
+            tok(d.tokens.total()),
+            d.cost_usd
+        ));
+    }
+    if let Some(s) = &stats.costliest_session {
+        highlights.push(format!(
+            "Costliest        ${:.2}  {}",
+            s.cost_usd,
+            truncate_str(&s.title, 60)
+        ));
+    }
+    if let Some(s) = &stats.largest_context {
+        highlights.push(format!(
+            "Largest context  {}  {}",
+            tok(s.peak_context_tokens),
+            truncate_str(&s.title, 60)
+        ));
+    }
+    out.push_str(&format!("\n{}\n", paint_bold("Highlights", c)));
+    for h in highlights {
+        out.push_str(&format!("  {h}\n"));
+    }
+    out
+}
+
+/// Horizontal bars, one per day, or per ISO week / month once the range gets long.
+fn usage_chart(daily: &[DayStat], opts: RenderOpts) -> String {
+    let (unit, key): (&str, fn(chrono::NaiveDate) -> String) = match daily.len() {
+        0..=31 => ("day", |d| d.format("%a %m-%d").to_string()),
+        32..=190 => ("week", |d| {
+            let monday = d - chrono::Days::new(d.weekday().num_days_from_monday().into());
+            monday.format("wk %m-%d").to_string()
+        }),
+        _ => ("month", |d| d.format("%Y-%m").to_string()),
+    };
+    let mut rows: Vec<(String, u64, f64)> = Vec::new();
+    for d in daily {
+        let label = key(d.date);
+        match rows.last_mut() {
+            Some(row) if row.0 == label => {
+                row.1 += d.tokens.total();
+                row.2 += d.cost_usd;
+            }
+            _ => rows.push((label, d.tokens.total(), d.cost_usd)),
+        }
+    }
+
+    let width = opts.width.saturating_sub(36).clamp(24, 60);
+    let max = rows.iter().map(|r| r.1).max().unwrap_or(0).max(1);
+    let mut out = format!(
+        "{}\n",
+        paint_bold(&format!("Tokens per {unit}"), opts.color)
+    );
+    for (label, tokens, cost) in rows {
+        // Any activity gets at least one cell.
+        let cells = (tokens as f64 / max as f64 * width as f64).ceil() as usize;
+        let bar = paint_rgb(&"█".repeat(cells), (95, 175, 255), opts.color);
+        let text = if tokens == 0 {
+            paint_dim("·", opts.color)
+        } else {
+            let pad = " ".repeat(width - cells);
+            let figures = format!(
+                "{:>9} {:>9}",
+                format_tokens(tokens as usize),
+                format!("${cost:.2}")
+            );
+            format!("{bar}{pad} {}", paint_dim(&figures, opts.color))
+        };
+        out.push_str(&format!("  {label:<9} {text}\n"));
+    }
+    out
 }

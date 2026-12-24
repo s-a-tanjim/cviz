@@ -372,7 +372,7 @@ pub fn build_demo_session() -> Session {
     let mut sys_dynamic_t4 = sys_dynamic_t1.clone();
     sys_dynamic_t4.content =
         "cwd: /workspace/payments-api\nbranch: feat/idempotency-retry\ntimestamp: 2026-11-28T14:39:12Z (dirty: 2 files)"
-            .to_string();
+            .into();
     sys_dynamic_t4.content_hash = crate::model::hash_str(&sys_dynamic_t4.content);
     sys_dynamic_t4.id = format!("{:016x}", sys_dynamic_t4.content_hash);
     sys_dynamic_t4.tokens = 665;
@@ -663,7 +663,7 @@ fn make_block(
     source_group: Option<&str>,
     tool_name: Option<&str>,
     file_path: Option<&str>,
-    content: impl Into<String>,
+    content: impl Into<crate::model::Text>,
     tokens: usize,
     cache_breakpoint: bool,
     is_error: bool,
